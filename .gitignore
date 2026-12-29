@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+.venv/
+__pycache__/
+
+*.f32
+*.hdf5

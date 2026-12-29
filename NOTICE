@@ -1,0 +1,5 @@
+faiss-typescript
+
+Independent TypeScript implementation of vector search techniques used in Faiss.
+Faiss is a project of Meta and its contributors.
+https://github.com/facebookresearch/faiss

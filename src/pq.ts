@@ -1,0 +1,179 @@
+import { type TrainingOptions, kmeans, sample, trainingOptions } from './kmeans.js'
+import { dot, finite, integer, l2, matrix, nearest, Random, type Vectors } from './math.js'
+
+/** Independent L2 codebooks, with the first subquantizer in the least significant bits. */
+export class ProductQuantizer {
+  readonly dsub: number
+  readonly ksub: number
+  readonly codeSize: number
+  private books: Float32Array = new Float32Array(0)
+  private readonly options: Required<TrainingOptions>
+
+  constructor(
+    readonly d: number,
+    readonly M: number,
+    readonly nbits = 8,
+    options: TrainingOptions = {},
+  ) {
+    integer(d, 'd')
+    integer(M, 'M', 1, d)
+    if (d % M) throw new RangeError('d must be divisible by M')
+    this.dsub = d / M
+    this.ksub = 1 << integer(nbits, 'nbits', 1, 8)
+    this.codeSize = Math.ceil((M * nbits) / 8)
+    this.options = trainingOptions(options, this.ksub)
+  }
+
+  get isTrained(): boolean {
+    return this.books.length !== 0
+  }
+
+  /** A copy in [subquantizer, centroid, component] order. */
+  get centroids(): Float32Array {
+    return this.books.slice()
+  }
+
+  static fromCentroids(d: number, M: number, nbits: number, centroids: Float32Array): ProductQuantizer {
+    const pq = new ProductQuantizer(d, M, nbits)
+    if (!(centroids instanceof Float32Array) || centroids.length !== d * pq.ksub) {
+      throw new RangeError('Expected d * 2^nbits centroid components')
+    }
+    finite(centroids)
+    pq.books = centroids.slice()
+    return pq
+  }
+
+  train(vectors: Vectors): this {
+    this.fit(sample(matrix(vectors, this.d), this.d, this.ksub, this.options))
+    return this
+  }
+
+  /** @internal */
+  fit(x: Float32Array, initial?: Float32Array) {
+    const { d, dsub, M, ksub, options } = this
+    const rng = new Random(options.seed)
+    const books = new Float32Array(ksub * d)
+    const part = new Float32Array(x.length / M)
+    for (let m = 0; m < M; m++) {
+      for (let i = 0, j = 0; i < x.length; i += d) {
+        const start = i + m * dsub
+        for (let h = 0; h < dsub; h++) part[j++] = x[start + h]
+      }
+      const base = m * ksub * dsub
+      books.set(
+        kmeans(part, dsub, ksub, options.iterations, rng, false, initial?.subarray(base, base + ksub * dsub)),
+        base,
+      )
+    }
+    this.books = books
+  }
+
+  private ready() {
+    if (!this.isTrained) throw new Error('Train the product quantizer first')
+  }
+
+  computeCodes(vectors: Vectors): Uint8Array {
+    this.ready()
+    return this.encodeRows(matrix(vectors, this.d))
+  }
+
+  /** @internal */
+  encodeRows(x: Float32Array): Uint8Array {
+    const { M, d, ksub, dsub, nbits, codeSize, books } = this
+    const result = new Uint8Array((x.length / d) * codeSize)
+    for (let i = 0, o = 0; i < x.length; i += d, o += codeSize) {
+      for (let m = 0; m < M; m++) {
+        const c = nearest(x, i + m * dsub, books, m * ksub * dsub, dsub, ksub)
+        const bit = m * nbits,
+          shift = bit & 7,
+          pos = o + (bit >>> 3)
+        result[pos] |= c << shift
+        if (shift + nbits > 8) result[pos + 1] |= c >>> (8 - shift)
+      }
+    }
+    return result
+  }
+
+  private code(codes: Uint8Array, start: number, m: number): number {
+    const bit = m * this.nbits,
+      pos = start + (bit >>> 3),
+      shift = bit & 7
+    let c = codes[pos] >>> shift
+    if (shift + this.nbits > 8) c |= codes[pos + 1] << (8 - shift)
+    return c & (this.ksub - 1)
+  }
+
+  decode(codes: Uint8Array): Float32Array {
+    this.ready()
+    if (!(codes instanceof Uint8Array) || codes.length % this.codeSize)
+      throw new RangeError('Expected complete PQ codes')
+    const { d, codeSize, M, dsub, ksub, books } = this
+    const x = new Float32Array((codes.length / codeSize) * d)
+    for (let i = 0, j = 0; i < codes.length; i += codeSize) {
+      for (let m = 0; m < M; m++) {
+        const off = (m * ksub + this.code(codes, i, m)) * dsub
+        for (let h = 0; h < dsub; h++) x[j++] = books[off + h]
+      }
+    }
+    return x
+  }
+
+  /** Squared distances in [query, subquantizer, centroid] order. */
+  computeDistanceTable(queries: Vectors): Float64Array {
+    return this.tables(queries, false)
+  }
+
+  computeInnerProductTable(queries: Vectors): Float64Array {
+    return this.tables(queries, true)
+  }
+
+  private tables(queries: Vectors, ip: boolean): Float64Array {
+    this.ready()
+    const x = matrix(queries, this.d)
+    const width = this.M * this.ksub
+    const result = new Float64Array(width * (x.length / this.d))
+    for (let i = 0, o = 0; i < x.length; i += this.d, o += width)
+      this.table(x, i, result.subarray(o, o + width), ip)
+    return result
+  }
+
+  /** @internal */
+  table(x: Float32Array, i: number, out: Float64Array, ip: boolean) {
+    const { M, dsub, ksub, books } = this
+    for (let m = 0, j = 0; m < M; m++, i += dsub) {
+      for (let c = 0; c < ksub; c++, j++) {
+        out[j] = ip ? dot(x, i, books, j * dsub, dsub) : l2(x, i, books, j * dsub, dsub)
+      }
+    }
+  }
+
+  /** @internal */
+  lookup(table: Float64Array, codes: Uint8Array, start: number): number {
+    let sum = 0
+    if (this.nbits === 8) {
+      for (let m = 0; m < this.M; m++) sum += table[m * 256 + codes[start + m]]
+    } else if (this.nbits === 6) {
+      // Four adjacent codes occupy exactly three bytes.
+      let m = 0
+      for (let j = start; m + 3 < this.M; m += 4, j += 3) {
+        const a = codes[j],
+          b = codes[j + 1],
+          c = codes[j + 2]
+        sum += table[m * 64 + (a & 63)]
+        sum += table[m * 64 + 64 + ((a >>> 6) | ((b & 15) << 2))]
+        sum += table[m * 64 + 128 + ((b >>> 4) | ((c & 3) << 4))]
+        sum += table[m * 64 + 192 + (c >>> 2)]
+      }
+      for (; m < this.M; m++) sum += table[m * 64 + this.code(codes, start, m)]
+    } else if (this.nbits === 4) {
+      for (let m = 0; m < this.M; m += 2) {
+        const byte = codes[start + (m >>> 1)]
+        sum += table[m * 16 + (byte & 15)]
+        if (m + 1 < this.M) sum += table[(m + 1) * 16 + (byte >>> 4)]
+      }
+    } else {
+      for (let m = 0; m < this.M; m++) sum += table[m * this.ksub + this.code(codes, start, m)]
+    }
+    return sum
+  }
+}
