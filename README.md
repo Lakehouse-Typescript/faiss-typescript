@@ -29,6 +29,8 @@ console.log([...distances]) // [0, 1]
 
 Use `IndexFlatIP` for maximum inner product and `IndexFlatCosine` for cosine similarity. A flat `Float32Array` can hold one vector or a row-major batch. A search over `n` queries returns `n * k` labels and scores, with each query's best match first.
 
+For signed 64-bit keys, [`IndexFlat64`](GUIDE.md#exact-search-with-signed-64-bit-ids) accepts `bigint` IDs, supports updates by ID and returns a validity mask so every signed value can identify a vector.
+
 ## Choose an index
 
 | Goal | Constructor | Main tradeoff |

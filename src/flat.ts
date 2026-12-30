@@ -3,6 +3,61 @@ import type { Reader, Writer } from './binary.js'
 import { Heap } from './heap.js'
 import { cost, grow, matrix, type Metric, type Vectors } from './math.js'
 
+/** @internal */
+export function scanFlat(
+  x: Float32Array,
+  offset: number,
+  data: Float32Array,
+  d: number,
+  count: number,
+  metric: Metric,
+  heap: Heap,
+  label: (row: number) => number,
+  filter?: (id: number) => boolean,
+) {
+  let bound = Infinity
+  const ip = metric !== 'l2',
+    cosine = metric === 'cosine'
+  // Reuse the first four query coordinates across all rows. Keep the same
+  // four accumulators and pairwise reduction as l2() for exact ties.
+  if (!ip && !filter && d % 4 === 0) {
+    const a = x[offset],
+      b = x[offset + 1],
+      c = x[offset + 2],
+      e = x[offset + 3]
+    for (let row = 0, j = 0; row < count; row++, j += d) {
+      let u = (a - data[j]) ** 2,
+        v = (b - data[j + 1]) ** 2,
+        w = (c - data[j + 2]) ** 2,
+        z = (e - data[j + 3]) ** 2
+      // Each remaining block adds nonnegative squared differences.
+      if (d > 8 && u + v + (w + z) > bound) continue
+      for (let p = 4; p < d; p += 4) {
+        u += (x[offset + p] - data[j + p]) ** 2
+        v += (x[offset + p + 1] - data[j + p + 1]) ** 2
+        w += (x[offset + p + 2] - data[j + p + 2]) ** 2
+        z += (x[offset + p + 3] - data[j + p + 3]) ** 2
+      }
+      const score = u + v + (w + z)
+      if (score <= bound) {
+        heap.offer(score, label(row))
+        bound = heap.bound
+      }
+    }
+    return
+  }
+  for (let row = 0; row < count; row++) {
+    if (filter && !filter(label(row))) continue
+    const raw = cost(ip, x, offset, data, row * d, d)
+    if (raw <= bound) {
+      // A dot product can round past either endpoint. Rank the public
+      // score and keep testing every tie while the worst cosine is -1.
+      heap.offer(cosine ? Math.max(-1, Math.min(1, raw)) : raw, label(row))
+      bound = cosine && heap.bound === 1 ? Infinity : heap.bound
+    }
+  }
+}
+
 export interface RangeSearchResult extends SearchResult {
   /** The matches for query i occupy [lims[i], lims[i+1]). */
   lims: Uint32Array
@@ -34,16 +89,9 @@ export class IndexFlat extends Index {
     const { d, data, ntotal, ip } = this
     if (!ntotal || !x.length) return
     const heap = new Heap(Math.min(k, ntotal))
+    const label = (row: number) => this.label(row)
     for (let i = 0, q = 0; i < x.length; i += d, q += k) {
-      let bound = Infinity
-      for (let j = 0; j < ntotal; j++) {
-        if (filter && !filter(this.label(j))) continue
-        const score = cost(ip, x, i, data, j * d, d)
-        if (score <= bound) {
-          heap.offer(score, this.label(j))
-          bound = heap.bound
-        }
-      }
+      scanFlat(x, i, data, d, ntotal, this.metric, heap, label, filter)
       heap.write(out.labels, out.distances, q, ip)
     }
   }

@@ -156,15 +156,14 @@ export function nearest(
   return index
 }
 
-export function grow<T extends Float32Array | Float64Array | Uint8Array | Uint32Array | Int32Array>(
-  data: T,
-  length: number,
-): T {
+export function grow<
+  T extends Float32Array | Float64Array | Uint8Array | Uint32Array | Int32Array | BigInt64Array,
+>(data: T, length: number): T {
   if (length <= data.length) return data
   const next = new (data.constructor as new (n: number) => T)(
     Math.max(length, 16, Math.ceil(data.length * 1.5)),
   )
-  next.set(data)
+  new Uint8Array(next.buffer).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
   return next
 }
 

@@ -12,7 +12,7 @@ Every index takes the dimension `d` at construction. Pass a `number[]`, `Float32
 
 Cosine mode normalizes a copy of each row before training, insertion and search. A zero row stays zero. Compressed cosine search also accounts for the length of the decoded approximation. `normalizeL2(rows, d)` returns a fresh, row-major float32 buffer for explicit normalization.
 
-`search(queries, k, options?)` returns `{ labels, distances }`. Both arrays are `Float64Array` so they hold safe integer IDs and double-precision scores. For query `i` and rank `j`, read position `i * k + j`. Ranks start at zero. Label `-1` marks a missing match. Equal scores among candidates favor the smaller ID.
+For numeric IDs, `search(queries, k, options?)` returns `{ labels, distances }`. Both arrays are `Float64Array` so they hold safe integer IDs and double-precision scores. For query `i` and rank `j`, read position `i * k + j`. Ranks start at zero. Label `-1` marks a missing match. Equal scores among candidates favor the smaller ID.
 
 ```js
 import { IndexFlatIP } from 'faiss-typescript'
@@ -28,7 +28,7 @@ console.log([...out.labels]) // [100, 300, 300, 100]
 
 Use disjoint views of exactly `queries * k` output elements for `searchInto`. A filter receives an external ID and returns a boolean. Use a synchronous predicate and finish the search before reusing or mutating the index. HNSW can traverse filtered vertices to reach eligible results.
 
-## Lifecycle and IDs
+## Lifecycle and numeric IDs
 
 - `d`, `metric`, `kind`, `ntotal` and `isTrained` describe the index.
 - `train(rows)` fits the codebooks of an empty compressed index. Flat and HNSW are ready on construction.
@@ -36,6 +36,24 @@ Use disjoint views of exactly `queries * k` output elements for `searchInto`. A 
 - `reconstruct(id)` returns an owned float32 row. Flat and HNSW return the stored search vector. PQ and IVF-PQ return a decoded approximation, including the inverse OPQ rotation.
 - `reset()` empties the index and preserves trained parameters. To train new codebooks, reset and call `train` again.
 - `IndexFlat.rangeSearch(queries, threshold)` returns `{ lims, labels, distances }`. Matches for query `i` occupy `[lims[i], lims[i + 1])` in insertion order. The comparison is strict, below the squared L2 threshold or above the similarity threshold.
+
+## Exact search with signed 64-bit IDs
+
+Use `IndexFlat64(d, metric)` for signed 64-bit keys from a database or columnar file. Pass a `BigInt64Array` or an array of `bigint` IDs to `add` and `upsert`. Each batch uses unique IDs. `add` accepts new IDs and `upsert` also replaces the vector for an existing ID. Both validate the full batch before changing any rows.
+
+```js
+import { IndexFlat64 } from 'faiss-typescript'
+
+const index = new IndexFlat64(2, 'l2')
+index.add([[4, 4], [2, 2]], [-1n, 9007199254740993n])
+index.upsert([2, 2], [-1n])
+const restored = IndexFlat64.deserialize(index.serialize())
+const hits = restored.search([2, 2], 3)
+console.log([...hits.labels]) // [-1n, 9007199254740993n, -1n]
+console.log([...hits.valid])  // [1, 1, 0]
+```
+
+Results use the same row-major layout and scores as `IndexFlat`. Equal scores favor the smaller signed ID. `labels` is a `BigInt64Array` and `valid` is a `Uint8Array`. Check `valid[i] === 1` to distinguish a real `-1n` from padding. Filters and `reconstruct(id)` use `bigint`. Use `IndexFlat64.deserialize` for the signed snapshot format and `deserializeIndex` for numeric indexes.
 
 ## HNSW
 

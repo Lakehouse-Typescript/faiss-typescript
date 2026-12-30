@@ -6,9 +6,17 @@ export class Heap {
   keys: Float64Array
   ids: Float64Array
 
-  constructor(readonly limit: number) {
+  constructor(
+    readonly limit: number,
+    private readonly labels?: BigInt64Array,
+  ) {
     this.keys = new Float64Array(limit)
     this.ids = new Float64Array(limit)
+  }
+
+  // Dense rows stay in the heap. Read external 64-bit labels only to break ties.
+  private less(a: number, b: number) {
+    return this.labels ? this.labels[a] < this.labels[b] : a < b
   }
 
   get bound(): number {
@@ -20,7 +28,7 @@ export class Heap {
       this.push(key, id)
       return true
     }
-    if (key > this.keys[0] || (key === this.keys[0] && id >= this.ids[0])) return false
+    if (key > this.keys[0] || (key === this.keys[0] && !this.less(id, this.ids[0]))) return false
     this.sink(key, id)
     return true
   }
@@ -34,7 +42,7 @@ export class Heap {
     const { keys, ids } = this
     while (i > 0) {
       const p = (i - 1) >>> 1
-      if (keys[p] > key || (keys[p] === key && ids[p] >= id)) break
+      if (keys[p] > key || (keys[p] === key && !this.less(ids[p], id))) break
       keys[i] = keys[p]
       ids[i] = ids[p]
       i = p
@@ -48,8 +56,12 @@ export class Heap {
     let i = 0
     while (2 * i + 1 < size) {
       let j = 2 * i + 1
-      if (j + 1 < size && (keys[j + 1] > keys[j] || (keys[j + 1] === keys[j] && ids[j + 1] > ids[j]))) j++
-      if (keys[j] < key || (keys[j] === key && ids[j] <= id)) break
+      if (
+        j + 1 < size &&
+        (keys[j + 1] > keys[j] || (keys[j + 1] === keys[j] && this.less(ids[j], ids[j + 1])))
+      )
+        j++
+      if (keys[j] < key || (keys[j] === key && !this.less(id, ids[j]))) break
       keys[i] = keys[j]
       ids[i] = ids[j]
       i = j

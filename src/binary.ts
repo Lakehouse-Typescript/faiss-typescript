@@ -2,7 +2,7 @@ import { finite } from './math.js'
 
 const MAGIC = 0x31535446 // FTS1, little-endian
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
-type Data = Uint8Array | Uint32Array | Int32Array | Float32Array | Float64Array
+type Data = Uint8Array | Uint32Array | Int32Array | Float32Array | Float64Array | BigInt64Array
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
   let c = i

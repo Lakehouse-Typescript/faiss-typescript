@@ -1,6 +1,7 @@
 import {
   Index,
   IndexFlat,
+  IndexFlat64,
   IndexFlatIP,
   IndexFlatL2,
   IndexHNSWFlat,
@@ -49,3 +50,10 @@ opq.reverseTransform(pq.decode(pq.computeCodes(opq.apply(x))))
 new IndexFlat(2, 'euclidean')
 // @ts-expect-error Scores and labels have dedicated buffers.
 new IndexFlat(2).searchInto(x, 1, { labels: new Float64Array(2) })
+
+const wide = new IndexFlat64(2).add(x, [-1n, 9007199254740993n])
+const saved = IndexFlat64.deserialize(wide.serialize()).upsert([0, 0], [-1n])
+const signed: BigInt64Array = saved.search(x, 2, { filter: (id) => id < 0n }).labels
+void signed
+// @ts-expect-error Signed index labels are bigint.
+wide.add(x, [1, 2])

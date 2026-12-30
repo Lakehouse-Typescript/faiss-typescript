@@ -31,10 +31,18 @@ for case in data['flat']:
     index = faiss.IndexFlatL2(d) if metric == 'l2' else faiss.IndexFlatIP(d)
     index.add(vectors)
     truth = check_results(case, index, queries)
+    mapped = faiss.IndexIDMap2(faiss.IndexFlatL2(d) if metric == 'l2' else faiss.IndexFlatIP(d))
+    mapped.add_with_ids(vectors, np.array(data['signedIds'], dtype='int64'))
+    signed = case['signed']
+    assert all(signed['valid'])
+    signed['labels'] = np.array(signed['labels'], dtype='int64')
+    mapped_hits = check_results(signed, mapped, np.concatenate([queries, vectors[:6]]))
+    if metric != 'ip':
+        np.testing.assert_array_equal(mapped_hits[-6:, 0], np.array(data['signedIds'][:6], dtype='int64'))
     graph = np.array(case['graph']).reshape(-1, k)
     recall = sum(len(set(a) & set(b)) for a, b in zip(graph, truth)) / truth.size
     assert recall >= 0.95, (metric, recall)
-    print(f'{metric} flat scores and labels matched, HNSW recall@{k} {recall:.3f}')
+    print(f'{metric} flat and signed scores and labels matched, HNSW recall@{k} {recall:.3f}')
 
 for case in data['pq']:
     pq = faiss.ProductQuantizer(d, m, case['nbits'])

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { IndexFlat, IndexHNSWFlat, IndexIVFPQ, ProductQuantizer } from 'faiss-typescript'
+import { IndexFlat, IndexFlat64, IndexHNSWFlat, IndexIVFPQ, ProductQuantizer } from 'faiss-typescript'
 import { vectors } from '../scripts/data.mjs'
 
 const d = 20,
@@ -9,11 +9,23 @@ const d = 20,
 const train = vectors(720, d, 107),
   base = vectors(432, d, 82),
   query = vectors(18, d, 200)
-const data = { d, M, k, base, query, flat: [], pq: [], ivf: [] }
+const signedIds = Array.from({ length: base.length / d }, (_, i) =>
+  i % 2 ? -(1n << 63n) + BigInt(i) : (1n << 63n) - 1n - BigInt(i),
+)
+signedIds.splice(0, 6, -1n, 0n, 9007199254740992n, 9007199254740993n, -(1n << 63n), (1n << 63n) - 1n)
+const signedQueries = new Float32Array([...query, ...base.subarray(0, 6 * d)])
+const data = { d, M, k, base, query, signedIds: signedIds.map(String), flat: [], pq: [], ivf: [] }
 for (const metric of ['l2', 'ip', 'cosine']) {
   const flat = new IndexFlat(d, metric).add(base)
   const hnsw = new IndexHNSWFlat(d, 12, { metric, efSearch: 80 }).add(base)
-  data.flat.push({ metric, ...flat.search(query, k), graph: hnsw.search(query, k).labels })
+  const index64 = new IndexFlat64(d, metric).add(base, signedIds)
+  const signed = IndexFlat64.deserialize(index64.serialize()).search(signedQueries, k)
+  data.flat.push({
+    metric,
+    ...flat.search(query, k),
+    graph: hnsw.search(query, k).labels,
+    signed: { labels: Array.from(signed.labels, String), distances: signed.distances, valid: signed.valid },
+  })
 }
 for (let nbits = 1; nbits <= 8; nbits++) {
   const pq = new ProductQuantizer(d, M, nbits, { iterations: 5 }).train(train)

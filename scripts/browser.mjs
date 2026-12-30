@@ -17,7 +17,7 @@ const cases = [
 const html = `<!doctype html><meta charset="utf-8"><body>
 <script type="module">
 try {
-  const {indexFactory,deserializeIndex}=await import('/dist/index.js')
+  const {indexFactory,deserializeIndex,IndexFlat64}=await import('/dist/index.js')
   const x=new Float32Array(${JSON.stringify([...x])}),q=new Float32Array(${JSON.stringify([...q])})
   for (const {bytes,labels} of ${JSON.stringify(cases)}) {
     const index=deserializeIndex(new Uint8Array(bytes))
@@ -29,6 +29,10 @@ try {
     const second=deserializeIndex(index.serialize()).search(q,3)
     if (first.labels.some((id,i)=>id<0 || id!==second.labels[i] || !Number.isFinite(first.distances[i]))) throw Error(key)
   }
+  const index=new IndexFlat64(2).add([[2,3],[2,3]], [9007199254740993n,-1n])
+  const hits=IndexFlat64.deserialize(index.serialize()).search([2,3],3)
+  if (hits.labels[0]!==-1n || hits.labels[1]!==9007199254740993n || hits.valid.join()!=='1,1,0')
+    throw Error('Signed label or padding mismatch')
   document.body.dataset.result='passed'
 } catch(error) {
   document.body.textContent=error.stack??String(error)
@@ -39,7 +43,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' }).end(html)
     return
   }
-  if (/^\/dist\/[a-z]+\.js$/.test(req.url)) {
+  if (/^\/dist\/[a-z0-9]+\.js$/.test(req.url)) {
     try {
       const src = await readFile(new URL('..' + req.url, import.meta.url))
       res.writeHead(200, { 'content-type': 'text/javascript' }).end(src)
