@@ -1,8 +1,8 @@
-# faiss-typescript
+# FAISS TypeScript
 
 Search dense vectors in Node.js and browsers. This independent TypeScript library provides exact nearest neighbors, HNSW, product quantization, residual IVF-PQ and learned OPQ rotations. It ships as ESM with TypeScript declarations and zero runtime dependencies.
 
-[API and tuning](GUIDE.md) · [Runnable example](examples/search.mjs) · [Apache 2.0](LICENSE)
+Node.js 20+ · [Quick start](#start-with-exact-search) · [Next step](#combine-text-and-vector-matches) · [API and tuning](https://github.com/Lakehouse-Typescript/faiss-typescript/blob/main/GUIDE.md) · [Runnable example](examples/search.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Start with exact search
 
@@ -63,6 +63,10 @@ const hits = restored.search(queries, 10, { rerank: 100 })
 ```
 
 Reranking uses the original float32 search vectors to rescore a shortlist. For compact storage, use the defaults and call `search(queries, 10)`. Snapshots use the library's own versioned `FTS1` binary format and travel between Node and browsers.
+
+## Combine text and vector matches
+
+Keep the same document IDs in both indexes. The [Lakesearch example](https://github.com/Lakehouse-Typescript/lakesearch-typescript) merges a cosine ranking with [Lucene](https://github.com/Lakehouse-Typescript/lucene-typescript) text hits and shows the contribution from each list.
 
 ## Verify and benchmark
 
