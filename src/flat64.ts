@@ -1,3 +1,4 @@
+import { arrowVectors, type ArrowBatch, type ArrowColumns } from './arrow.js'
 import { check, Reader, Writer } from './binary.js'
 import { scanFlat } from './flat.js'
 import { Heap } from './heap.js'
@@ -40,6 +41,12 @@ export class IndexFlat64 {
   /** Add new labels. Duplicate labels reject the entire batch. */
   add(vectors: Vectors, ids: ArrayLike<bigint>): this {
     return this.write(vectors, ids, false)
+  }
+
+  /** Add one Arrow batch atomically, preserving the signed IDs of all indexed rows. */
+  addArrow(batch: ArrowBatch, columns: ArrowColumns): this {
+    const { vectors, labels } = arrowVectors(batch, columns, this.d)
+    return this.add(vectors, labels)
   }
 
   /** Replace existing vectors and append new ones, once per label in this batch. */

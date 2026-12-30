@@ -55,6 +55,32 @@ console.log([...hits.valid])  // [1, 1, 0]
 
 Results use the same row-major layout and scores as `IndexFlat`. Equal scores favor the smaller signed ID. `labels` is a `BigInt64Array` and `valid` is a `Uint8Array`. Check `valid[i] === 1` to distinguish a real `-1n` from padding. Filters and `reconstruct(id)` use `bigint`. Use `IndexFlat64.deserialize` for the signed snapshot format and `deserializeIndex` for numeric indexes.
 
+### Index Arrow batches
+
+Pass an `arrow-typescript` table or record batch to `addArrow`. For a Lance dataset
+with an `int64` ID and a three-dimensional embedding, scan just the two fields
+needed by the index.
+
+```ts
+import { IndexFlat64 } from 'faiss-typescript'
+
+const index = new IndexFlat64(3, 'l2')
+for await (const batch of dataset.scanBatches([idField, vectorField])) {
+  index.addArrow(batch, { id: 'id', vector: 'embedding', nulls: 'skip' })
+}
+```
+
+Use a signed `int64` ID and a list, large list or fixed-size list of Float16,
+Float32 or Float64 coordinates. The index stores its own Float32 copy. Dense
+Float32 fixed-size lists feed the index directly from the coordinate buffer.
+Sliced inputs retain their offsets. Each call validates the entire input before
+adding any labels.
+
+The default `nulls: 'error'` requires every embedding. Use `'skip'` to keep
+only rows with an embedding. Every present vector needs exactly `index.d`
+finite coordinates. For mixed text and vector search, [Lakesearch](https://github.com/Lakehouse-Typescript/lakesearch-typescript/blob/main/GUIDE.md#search-a-lance-snapshot)
+can also fetch the original documents in final rank order.
+
 ## HNSW
 
 ```js
