@@ -201,12 +201,6 @@ export abstract class Index {
     this.searching = true
     try {
       this.searchRows(x, k, result, options)
-      // Float32 normalization can put a dot product a few ULPs outside the unit interval.
-      if (this.metric === 'cosine') {
-        for (let i = 0; i < size; i++) {
-          if (labels[i] !== -1) distances[i] = Math.max(-1, Math.min(1, distances[i]))
-        }
-      }
     } finally {
       this.searching = false
     }

@@ -10,7 +10,7 @@ Every index takes the dimension `d` at construction. Pass a `number[]`, `Float32
 | `'ip'` | Inner product | Largest first | `-Infinity` |
 | `'cosine'` | Cosine similarity | Largest first | `-Infinity` |
 
-Cosine mode normalizes a copy of each row before training, insertion and search. A zero row stays zero. Compressed cosine search also accounts for the length of the decoded approximation. `normalizeL2(rows, d)` returns a fresh, row-major float32 buffer for explicit normalization.
+Cosine mode normalizes a copy of each row before training, insertion and search. A zero row stays zero. Compressed cosine search also accounts for the length of the decoded approximation. Search clamps cosine scores to `[-1, 1]` before ranking, so ties at either endpoint favor the smaller ID. `normalizeL2(rows, d)` returns a fresh, row-major float32 buffer for explicit normalization.
 
 For numeric IDs, `search(queries, k, options?)` returns `{ labels, distances }`. Both arrays are `Float64Array` so they hold safe integer IDs and double-precision scores. For query `i` and rank `j`, read position `i * k + j`. Ranks start at zero. Label `-1` marks a missing match. Equal scores among candidates favor the smaller ID.
 
@@ -102,7 +102,7 @@ A seeded geometric distribution assigns node levels. Search descends greedily th
 | `efSearch` | 64 | Search width, raised to at least `k`. Set on the index or per call |
 | `seed` | 1234 | Unsigned 32-bit seed for the graph levels |
 
-Increase `efSearch` first to improve recall on a built graph. Use `maxLevel`, `levelOf(id)` and `neighbors(id, level)` to inspect its structure. See the [HNSW paper](https://arxiv.org/abs/1603.09320) for the graph algorithm.
+Increase `efSearch` first to improve recall on a built graph. When `k` or `efSearch` reaches `ntotal`, unfiltered searches scan the stored vectors directly for exact results. Filtered searches keep graph traversal order. Use `maxLevel`, `levelOf(id)` and `neighbors(id, level)` to inspect its structure. See the [HNSW paper](https://arxiv.org/abs/1603.09320) for the graph algorithm.
 
 ## Product quantization
 
@@ -150,7 +150,9 @@ An inverted file partitions rows by a coarse centroid. For each assigned vector 
 - `maxCodes` caps visited entries per query, including entries skipped by a filter. The default visits every entry of the selected lists.
 - `listSizes` gives counts by list. `listIds` gives the list assignment for each stored row. `coarseCentroids` uses the same coordinate system as the codebooks.
 - For repeated L2 searches call `precomputeTables()` after training. It caches `8 * nlist * M * 2 ** nbits` bytes in RAM to share the query dot products across lists. `precomputedTableBytes` reports the allocation. `clearPrecomputedTables()` releases it. Direct and cached scoring can differ slightly through floating-point arithmetic.
-- With `storeVectors: true`, pass `{ rerank: 100 }` to rescore up to 100 candidates. Set the shortlist length to at least `k`. Reranking computes exact scores within the shortlist. For a full exact reference use `IndexFlat`.
+- With `storeVectors: true`, pass `{ rerank: 100 }` to rescore up to 100 candidates. Set the shortlist length to at least `k`. Reranking computes exact scores within the shortlist.
+
+For an exact reference using the stored vectors, set `rerank` to at least `ntotal`. For IVF-PQ, also set `nprobe` to `nlist` and omit `maxCodes`. This lets unfiltered searches skip compressed scoring. A smaller probe or code budget still limits which rows can be reranked.
 
 ## Optimized product quantization
 

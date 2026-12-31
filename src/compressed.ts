@@ -1,8 +1,20 @@
 import { Index, type Header, type SearchOptions, type SearchResult } from './base.js'
 import { check, type Reader, type Writer } from './binary.js'
+import { searchFlat } from './flat.js'
 import { Heap } from './heap.js'
 import { kmeans, sample, trainingOptions, type TrainingOptions } from './kmeans.js'
-import { cost, finite, grow, integer, matrix, nearest, Random, type Metric, type Vectors } from './math.js'
+import {
+  clampCosine,
+  cost,
+  finite,
+  grow,
+  integer,
+  matrix,
+  nearest,
+  Random,
+  type Metric,
+  type Vectors,
+} from './math.js'
 import { OPQMatrix, rotate } from './opq.js'
 import { ProductQuantizer } from './pq.js'
 
@@ -203,62 +215,125 @@ abstract class CompressedIndex extends Index {
     return this.rotation.length ? rotate(x, this.d, this.rotation, true) : x
   }
 
-  protected searchRows(x: Float32Array, k: number, out: SearchResult, options: SearchOptions) {
-    const { ntotal, d, ip, partitions, pq, packed, codeSize, centers, scales } = this
+  private planSearch(k: number, options: SearchOptions) {
+    const { ntotal, partitions } = this
     const { filter, rerank } = options
     if (rerank !== undefined) {
       integer(rerank, 'rerank', k)
-      if (!this.storeVectors) throw new Error('Reranking requires storeVectors at construction')
+      if (!this.storeVectors) {
+        throw new Error('Reranking requires storeVectors at construction')
+      }
     }
     const nprobe = partitions ? integer(options.nprobe ?? this.probes, 'nprobe', 1, partitions) : 1
-    const maxCodes = options.maxCodes === undefined ? ntotal : integer(options.maxCodes, 'maxCodes')
-    if (!ntotal || !x.length) return
+    const maxCodes =
+      options.maxCodes === undefined ? ntotal : Math.min(ntotal, integer(options.maxCodes, 'maxCodes'))
+    // Skip projection and code scoring only when every row will be reranked.
+    // A filtered IVF search must still visit IDs in probe order.
+    const allRows = !partitions || (nprobe === partitions && maxCodes === ntotal && !filter)
+    const useFlat = rerank !== undefined && rerank >= ntotal && allRows
+    return { filter, rerank, nprobe, maxCodes, useFlat }
+  }
+
+  // Select IVF lists and build any lookup table shared by all lists for this query.
+  private prepareQuery(
+    y: Float32Array,
+    q: number,
+    coarse: Heap,
+    table: Float64Array,
+    products: Float64Array | undefined,
+  ) {
+    const { d, ip, partitions, centers, pq } = this
+    if (partitions) {
+      for (let c = 0; c < partitions; c++) {
+        coarse.offer(cost(ip, y, q, centers, c * d, d), c)
+      }
+      coarse.sort()
+    }
+    if (products) {
+      pq.table(y, q, products, true)
+    } else if (ip || !partitions) {
+      pq.table(y, q, table, ip)
+    }
+  }
+
+  private scanList(
+    list: PostingList | undefined,
+    count: number,
+    table: Float64Array,
+    bias: number,
+    heap: Heap,
+    filter: SearchOptions['filter'],
+  ) {
+    const { pq, packed, codeSize, scales, ip } = this
+    const cosine = this.metric === 'cosine'
+    let bound = heap.bound
+    for (let i = 0; i < count; i++) {
+      const row = list ? list.rows[i] : i
+      if (filter && !filter(this.label(row))) {
+        continue
+      }
+      let value = pq.lookup(table, packed, row * codeSize) + bias
+      if (cosine) {
+        value = clampCosine(value * scales[row])
+      }
+      const distance = ip ? -value : Math.max(0, value)
+      if (distance <= bound) {
+        heap.offer(distance, this.label(row))
+        bound = heap.bound
+      }
+    }
+  }
+
+  protected searchRows(x: Float32Array, k: number, out: SearchResult, options: SearchOptions) {
+    const { d, ip, partitions, pq, centers } = this
+    const { filter, rerank, nprobe, maxCodes, useFlat } = this.planSearch(k, options)
+    if (!maxCodes || !x.length) {
+      return
+    }
+    if (useFlat) {
+      return searchFlat(this, this.originals, x, k, out, (row) => this.label(row), filter)
+    }
     const y = this.project(x)
-    const heap = new Heap(Math.min(ntotal, rerank ?? k))
-    const exact = rerank === undefined ? undefined : new Heap(Math.min(ntotal, k))
+    const heap = new Heap(Math.min(maxCodes, rerank ?? k))
+    const exact = rerank === undefined ? undefined : new Heap(Math.min(maxCodes, k))
     const coarse = new Heap(nprobe)
     const table = new Float64Array(pq.M * pq.ksub)
     const cache = this.precomputed
     const products = cache ? new Float64Array(table.length) : undefined
-    const residual = new Float32Array(partitions && !ip && !cache ? d : 0)
+    const residual = partitions && !ip && !cache ? new Float32Array(d) : undefined
     for (let q = 0, o = 0; q < y.length; q += d, o += k) {
-      if (partitions) {
-        for (let c = 0; c < partitions; c++) coarse.offer(cost(ip, y, q, centers, c * d, d), c)
-        coarse.sort()
-      }
-      if (products) pq.table(y, q, products, true)
-      else if (ip || !partitions) pq.table(y, q, table, ip)
+      this.prepareQuery(y, q, coarse, table, products)
       let remaining = maxCodes
       for (let p = 0; p < nprobe && remaining > 0; p++) {
         const c = coarse.ids[p]
         const list = this.lists[c]
-        const count = Math.min(remaining, list ? list.size : ntotal)
-        if (!count) continue
+        const count = list ? Math.min(remaining, list.size) : remaining
+        if (!count) {
+          continue
+        }
         remaining -= count
         let bias = ip && partitions ? -coarse.keys[p] : 0
         if (cache && products) {
           // ||q - c - r||² = ||q - c||² + (||r||² + 2 c·r) - 2 q·r
           bias = coarse.keys[p]
           const start = c * table.length
-          for (let j = 0; j < table.length; j++) table[j] = cache[start + j] - 2 * products[j]
-        } else if (!ip && partitions) {
-          for (let j = 0; j < d; j++) residual[j] = y[q + j] - centers[c * d + j]
+          for (let j = 0; j < table.length; j++) {
+            table[j] = cache[start + j] - 2 * products[j]
+          }
+        } else if (residual) {
+          for (let j = 0; j < d; j++) {
+            residual[j] = y[q + j] - centers[c * d + j]
+          }
           finite(residual)
           pq.table(residual, 0, table, false)
         }
-        for (let i = 0; i < count; i++) {
-          const row = list ? list.rows[i] : i
-          if (filter && !filter(this.label(row))) continue
-          let value = pq.lookup(table, packed, row * codeSize) + bias
-          if (scales.length) value *= scales[row]
-          const distance = ip ? -value : Math.max(0, value)
-          if (distance <= heap.bound) heap.offer(distance, this.label(row))
-        }
+        this.scanList(list, count, table, bias, heap, filter)
       }
       if (exact) {
         for (let i = 0; i < heap.size; i++) {
           const id = heap.ids[i]
-          exact.offer(cost(ip, x, q, this.originals, this.row(id) * d, d), id)
+          const value = cost(ip, x, q, this.originals, this.row(id) * d, d)
+          exact.offer(this.metric === 'cosine' ? clampCosine(value) : value, id)
         }
         heap.size = 0
         exact.write(out.labels, out.distances, o, ip)

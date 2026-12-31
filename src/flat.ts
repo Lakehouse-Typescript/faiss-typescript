@@ -1,7 +1,7 @@
 import { Index, type Header, type SearchOptions, type SearchResult } from './base.js'
 import type { Reader, Writer } from './binary.js'
 import { Heap } from './heap.js'
-import { cost, grow, matrix, type Metric, type Vectors } from './math.js'
+import { clampCosine, cost, grow, matrix, type Metric, type Vectors } from './math.js'
 
 /** @internal */
 export function scanFlat(
@@ -52,9 +52,30 @@ export function scanFlat(
     if (raw <= bound) {
       // A dot product can round past either endpoint. Rank the public
       // score and keep testing every tie while the worst cosine is -1.
-      heap.offer(cosine ? Math.max(-1, Math.min(1, raw)) : raw, label(row))
+      heap.offer(cosine ? clampCosine(raw) : raw, label(row))
       bound = cosine && heap.bound === 1 ? Infinity : heap.bound
     }
+  }
+}
+
+/** @internal Score a batch against the original rows, using the index's external IDs. */
+export function searchFlat(
+  index: Index,
+  data: Float32Array,
+  x: Float32Array,
+  k: number,
+  out: SearchResult,
+  label: (row: number) => number,
+  filter?: SearchOptions['filter'],
+) {
+  const { d, metric, ntotal } = index
+  if (!ntotal || !x.length) {
+    return
+  }
+  const heap = new Heap(Math.min(k, ntotal))
+  for (let i = 0, q = 0; i < x.length; i += d, q += k) {
+    scanFlat(x, i, data, d, ntotal, metric, heap, label, filter)
+    heap.write(out.labels, out.distances, q, metric !== 'l2')
   }
 }
 
@@ -86,14 +107,7 @@ export class IndexFlat extends Index {
   }
 
   protected searchRows(x: Float32Array, k: number, out: SearchResult, { filter }: SearchOptions) {
-    const { d, data, ntotal, ip } = this
-    if (!ntotal || !x.length) return
-    const heap = new Heap(Math.min(k, ntotal))
-    const label = (row: number) => this.label(row)
-    for (let i = 0, q = 0; i < x.length; i += d, q += k) {
-      scanFlat(x, i, data, d, ntotal, this.metric, heap, label, filter)
-      heap.write(out.labels, out.distances, q, ip)
-    }
+    searchFlat(this, this.data, x, k, out, (row) => this.label(row), filter)
   }
 
   /** Strictly below the L2 threshold or above the similarity threshold, in insertion order. */
@@ -109,7 +123,7 @@ export class IndexFlat extends Index {
     for (let i = 0, q = 1; i < x.length; i += d, q++) {
       for (let j = 0; j < ntotal; j++) {
         const raw = cost(ip, x, i, data, j * d, d)
-        const score = this.metric === 'cosine' ? Math.max(-1, Math.min(1, raw)) : raw
+        const score = this.metric === 'cosine' ? clampCosine(raw) : raw
         if (score < bound) {
           labels.push(this.label(j))
           distances.push(ip ? -score : score)

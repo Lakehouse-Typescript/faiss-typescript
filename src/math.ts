@@ -115,6 +115,12 @@ export function cost(ip: boolean, a: Float32Array, i: number, b: Float32Array, j
   return ip ? -dot(a, i, b, j, d) : l2(a, i, b, j, d)
 }
 
+// Float32 normalization can put a dot product a few ULPs outside [-1, 1].
+// Bound it before selecting top k so ties use the score the caller sees.
+export function clampCosine(value: number): number {
+  return Math.max(-1, Math.min(1, value))
+}
+
 export function nearest(
   x: Float32Array,
   offset: number,

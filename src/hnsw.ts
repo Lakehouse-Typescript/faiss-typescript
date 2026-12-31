@@ -1,7 +1,8 @@
 import { Index, type Header, type SearchOptions, type SearchResult } from './base.js'
 import { check, type Reader, type Writer } from './binary.js'
+import { searchFlat } from './flat.js'
 import { Heap } from './heap.js'
-import { cost, grow, integer, Random, type Metric } from './math.js'
+import { clampCosine, cost, grow, integer, Random, type Metric } from './math.js'
 
 export interface HNSWOptions {
   metric?: Metric
@@ -125,6 +126,8 @@ export class IndexHNSWFlat extends Index {
   ) {
     const filter = options?.filter
     const { data, d, links, visited, ip } = this
+    // Keep graph construction on raw costs. Query pruning and ranking must agree.
+    const cosine = options !== undefined && this.metric === 'cosine'
     const { best, candidates } = beam
     candidates.size = best.size = 0
     if (++this.epoch > 0xffffffff) {
@@ -132,7 +135,8 @@ export class IndexHNSWFlat extends Index {
       this.epoch = 1
     }
     const epoch = this.epoch
-    const score = cost(ip, x, q, data, entry * d, d)
+    const raw = cost(ip, x, q, data, entry * d, d)
+    const score = cosine ? clampCosine(raw) : raw
     visited[entry] = epoch
     candidates.push(-score, entry)
     const first = options ? this.label(entry) : entry
@@ -147,7 +151,8 @@ export class IndexHNSWFlat extends Index {
         if (neighbor < 0) break
         if (visited[neighbor] === epoch) continue
         visited[neighbor] = epoch
-        const value = cost(ip, x, q, data, neighbor * d, d)
+        const distance = cost(ip, x, q, data, neighbor * d, d)
+        const value = cosine ? clampCosine(distance) : distance
         if (value > best.bound) continue
         // Rejected nodes can still bridge two eligible neighborhoods.
         const id = options ? this.label(neighbor) : neighbor
@@ -253,7 +258,12 @@ export class IndexHNSWFlat extends Index {
   protected searchRows(x: Float32Array, k: number, out: SearchResult, options: SearchOptions) {
     const ef = integer(options.efSearch ?? this.width, 'efSearch')
     if (!this.ntotal || !x.length) return
-    const beam = new Beam(Math.min(this.ntotal, Math.max(k, ef)))
+    const width = Math.max(k, ef)
+    // A full beam visits every row. Keep graph order when a filter observes visits.
+    if (width >= this.ntotal && !options.filter) {
+      return searchFlat(this, this.data, x, k, out, (row) => this.label(row))
+    }
+    const beam = new Beam(Math.min(this.ntotal, width))
     const result = new Heap(Math.min(k, this.ntotal))
     for (let i = 0, o = 0; i < x.length; i += this.d, o += k) {
       const ep = this.descend(x, i, 0)

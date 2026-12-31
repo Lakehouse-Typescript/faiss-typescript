@@ -151,28 +151,45 @@ export class ProductQuantizer {
   lookup(table: Float64Array, codes: Uint8Array, start: number): number {
     let sum = 0
     if (this.nbits === 8) {
-      for (let m = 0; m < this.M; m++) sum += table[m * 256 + codes[start + m]]
-    } else if (this.nbits === 6) {
-      // Four adjacent codes occupy exactly three bytes.
-      let m = 0
-      for (let j = start; m + 3 < this.M; m += 4, j += 3) {
-        const a = codes[j],
-          b = codes[j + 1],
-          c = codes[j + 2]
-        sum += table[m * 64 + (a & 63)]
-        sum += table[m * 64 + 64 + ((a >>> 6) | ((b & 15) << 2))]
-        sum += table[m * 64 + 128 + ((b >>> 4) | ((c & 3) << 4))]
-        sum += table[m * 64 + 192 + (c >>> 2)]
+      for (let m = 0; m < this.M; m++) {
+        sum += table[m * 256 + codes[start + m]]
       }
-      for (; m < this.M; m++) sum += table[m * 64 + this.code(codes, start, m)]
+    } else if (this.nbits === 6) {
+      return this.lookup6(table, codes, start)
     } else if (this.nbits === 4) {
-      for (let m = 0; m < this.M; m += 2) {
-        const byte = codes[start + (m >>> 1)]
+      // Each byte holds two subcodes, except for the low nibble of an odd tail.
+      let m = 0
+      for (let j = start; m + 1 < this.M; m += 2, j++) {
+        const byte = codes[j]
         sum += table[m * 16 + (byte & 15)]
-        if (m + 1 < this.M) sum += table[(m + 1) * 16 + (byte >>> 4)]
+        sum += table[(m + 1) * 16 + (byte >>> 4)]
+      }
+      if (m < this.M) {
+        sum += table[m * 16 + (codes[start + (m >>> 1)] & 15)]
       }
     } else {
-      for (let m = 0; m < this.M; m++) sum += table[m * this.ksub + this.code(codes, start, m)]
+      for (let m = 0; m < this.M; m++) {
+        sum += table[m * this.ksub + this.code(codes, start, m)]
+      }
+    }
+    return sum
+  }
+
+  private lookup6(table: Float64Array, codes: Uint8Array, start: number): number {
+    let sum = 0
+    // Four adjacent codes occupy exactly three bytes.
+    let m = 0
+    for (let j = start; m + 3 < this.M; m += 4, j += 3) {
+      const a = codes[j],
+        b = codes[j + 1],
+        c = codes[j + 2]
+      sum += table[m * 64 + (a & 63)]
+      sum += table[m * 64 + 64 + ((a >>> 6) | ((b & 15) << 2))]
+      sum += table[m * 64 + 128 + ((b >>> 4) | ((c & 3) << 4))]
+      sum += table[m * 64 + 192 + (c >>> 2)]
+    }
+    for (; m < this.M; m++) {
+      sum += table[m * 64 + this.code(codes, start, m)]
     }
     return sum
   }
