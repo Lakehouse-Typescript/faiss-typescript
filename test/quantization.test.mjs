@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ProductQuantizer, OPQMatrix, IndexPQ } from 'faiss-typescript'
+import { IndexFlatIP, ProductQuantizer, OPQMatrix, IndexPQ } from 'faiss-typescript'
 import { vectors } from '../scripts/data.mjs'
 
 function mse(a, b) {
@@ -61,6 +61,33 @@ test('four-coordinate L2 tables preserve block offsets and pairwise rounding', (
   // Adding the two small squares separately would lose both of them.
   assert.equal(distances[0], 2 ** 54 + 4)
   assert.deepEqual(distances.subarray(2), Float64Array.of(20, 0, 30, 0, 0, 20))
+})
+
+test('four-coordinate inner product tables match flat scores for every query and centroid', () => {
+  const d = 12
+  const queries = vectors(4, d, 19)
+  queries.set([1, 1, 1, 1, -0, -0, -0, -0])
+  for (const bits of [1, 4, 6, 8]) {
+    const k = 2 ** bits
+    const books = vectors(k, d, bits)
+    // A left-to-right sum would give 1 instead of 0. The next block tests signed zero.
+    books.set([2 ** 60, 1, -(2 ** 60), 1])
+    books.set([1, 1, 1, 1], k * 4)
+    const pq = ProductQuantizer.fromCentroids(d, 3, bits, books)
+    const actual = pq.computeInnerProductTable(queries)
+    const expected = new Float64Array(actual.length)
+    for (let m = 0; m < 3; m++) {
+      const flat = new IndexFlatIP(4).add(books.subarray(m * k * 4, (m + 1) * k * 4))
+      for (let i = 0; i < queries.length; i += d) {
+        const start = i + m * 4
+        const { labels, distances } = flat.search(queries.subarray(start, start + 4), k)
+        for (let j = 0; j < k; j++) {
+          expected[((i / d) * 3 + m) * k + labels[j]] = distances[j]
+        }
+      }
+    }
+    assert.deepEqual(actual, expected)
+  }
 })
 
 test('k-means training is deterministic and compression improves with a larger codebook', () => {

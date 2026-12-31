@@ -141,13 +141,21 @@ export class ProductQuantizer {
   table(x: Float32Array | Float64Array, i: number, out: Float64Array, ip: boolean) {
     const { M, dsub, ksub, books } = this
     // Load each four-coordinate query block once for the whole codebook.
-    // Keep double-precision IVF residuals and the pairwise reduction in l2().
-    if (!ip && dsub === 4) {
+    // Keep double-precision IVF residuals and the pairwise sums in l2() and dot().
+    if (dsub === 4) {
       for (let m = 0, j = 0; m < M; m++, i += 4) {
         const a = x[i],
           b = x[i + 1],
           c = x[i + 2],
           e = x[i + 3]
+        if (ip) {
+          for (let k = 0; k < ksub; k++, j++) {
+            const p = 4 * j
+            // The initial +0 also matches dot() when all products are negative zero.
+            out[j] = 0 + a * books[p] + b * books[p + 1] + (c * books[p + 2] + e * books[p + 3])
+          }
+          continue
+        }
         for (let k = 0; k < ksub; k++, j++) {
           const u = a - books[4 * j],
             v = b - books[4 * j + 1],
