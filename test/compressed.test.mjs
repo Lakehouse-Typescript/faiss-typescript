@@ -231,6 +231,17 @@ test('IVF-PQ handles query residuals beyond float32 range without overflowing th
   }
 })
 
+test('four-coordinate IVF-PQ blocks handle multiple residuals beyond float32 range', () => {
+  const scale = 2 ** 127
+  const rows = [
+    [scale, 1.5 * scale, 1.5 * scale, 0],
+    [-scale, scale, scale, scale],
+  ]
+  const queries = [[scale, -scale, -scale, 0], [-scale, -scale, 1.5 * scale, scale], rows[1]]
+  const index = new IndexIVFPQ(4, 1, 1, 1).train(rows).add(rows)
+  assert.deepEqual(index.search(queries, 2), new IndexFlat(4).add(rows).search(queries, 2))
+})
+
 test('optional IVF-PQ L2 tables preserve recall and remain local to the trained model', () => {
   for (const opq of [false, 2]) {
     const index = new IndexIVFPQ(d, 9, 4, 4, { opq, nprobe: 5 })

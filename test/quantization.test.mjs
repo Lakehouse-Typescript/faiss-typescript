@@ -50,6 +50,19 @@ for (let bits = 1; bits <= 8; bits++) {
   })
 }
 
+test('four-coordinate L2 tables preserve block offsets and pairwise rounding', () => {
+  const books = Float32Array.of(0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 7, 6, 5)
+  const pq = ProductQuantizer.fromCentroids(8, 2, 1, books)
+  const queries = [
+    [2 ** 27, 0, 1.25, 1.25, 8, 7, 6, 5],
+    [1, 2, 3, 4, 5, 6, 7, 8],
+  ]
+  const distances = pq.computeDistanceTable(queries)
+  // Adding the two small squares separately would lose both of them.
+  assert.equal(distances[0], 2 ** 54 + 4)
+  assert.deepEqual(distances.subarray(2), Float64Array.of(20, 0, 30, 0, 0, 20))
+})
+
 test('k-means training is deterministic and compression improves with a larger codebook', () => {
   const x = vectors(1200, 12),
     q = vectors(200, 12, 64)

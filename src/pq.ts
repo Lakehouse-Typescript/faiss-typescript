@@ -140,6 +140,24 @@ export class ProductQuantizer {
   /** @internal */
   table(x: Float32Array | Float64Array, i: number, out: Float64Array, ip: boolean) {
     const { M, dsub, ksub, books } = this
+    // Load each four-coordinate query block once for the whole codebook.
+    // Keep double-precision IVF residuals and the pairwise reduction in l2().
+    if (!ip && dsub === 4) {
+      for (let m = 0, j = 0; m < M; m++, i += 4) {
+        const a = x[i],
+          b = x[i + 1],
+          c = x[i + 2],
+          e = x[i + 3]
+        for (let k = 0; k < ksub; k++, j++) {
+          const u = a - books[4 * j],
+            v = b - books[4 * j + 1],
+            w = c - books[4 * j + 2],
+            z = e - books[4 * j + 3]
+          out[j] = u * u + v * v + (w * w + z * z)
+        }
+      }
+      return
+    }
     for (let m = 0, j = 0; m < M; m++, i += dsub) {
       for (let c = 0; c < ksub; c++, j++) {
         out[j] = ip ? dot(x, i, books, j * dsub, dsub) : l2(x, i, books, j * dsub, dsub)
