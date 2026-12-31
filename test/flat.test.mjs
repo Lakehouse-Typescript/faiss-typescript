@@ -99,6 +99,55 @@ test('range search uses strict thresholds and query offsets', () => {
   assert.throws(() => ip.rangeSearch([0], NaN), /threshold/)
 })
 
+test('L2 range pruning preserves exact scores, strict cutoffs and insertion order', () => {
+  const ids = [70, 30, 90, Number.MAX_SAFE_INTEGER, 5]
+  for (const d of [16, 17, 18, 19, 32, 33, 127, 128, 769]) {
+    const rows = vectors(ids.length, d, d)
+    const queries = vectors(3, d, 23)
+    // Share a long prefix so the final coordinate decides whether the first row matches.
+    rows.set(queries.subarray(0, d - 1))
+    queries[d - 1] = 0
+    rows[d - 1] = 1
+    const index = new IndexFlatL2(d).add(rows, ids)
+    const full = index.rangeSearch(queries, Infinity)
+    for (const threshold of [1, 1 + Number.EPSILON, full.distances[2], d]) {
+      const expected = { lims: [0], labels: [], distances: [] }
+      for (let q = 0; q < 3; q++) {
+        for (let j = full.lims[q]; j < full.lims[q + 1]; j++) {
+          if (full.distances[j] < threshold) {
+            expected.labels.push(full.labels[j])
+            expected.distances.push(full.distances[j])
+          }
+        }
+        expected.lims.push(expected.labels.length)
+      }
+      const result = index.rangeSearch(queries, threshold)
+      assert.deepEqual([...result.lims], expected.lims)
+      assert.deepEqual([...result.labels], expected.labels)
+      assert.deepEqual([...result.distances], expected.distances)
+    }
+  }
+})
+
+test('impossible ranges still validate queries and return one offset per query plus the end', () => {
+  for (const [metric, threshold] of [
+    ['l2', -Infinity],
+    ['l2', 0],
+    ['ip', Infinity],
+    ['cosine', 1],
+    ['cosine', 2],
+  ]) {
+    const index = new IndexFlat(2, metric).add([3, 4])
+    assert.deepEqual(index.rangeSearch([3, 4, 0, 0], threshold), {
+      lims: new Uint32Array(3),
+      labels: new Float64Array(0),
+      distances: new Float64Array(0),
+    })
+    assert.throws(() => index.rangeSearch([0], threshold), /dimension/)
+    assert.throws(() => index.rangeSearch([0, NaN], threshold), /finite/)
+  }
+})
+
 test('normalization, zero vectors and detached results', () => {
   const x = new Float32Array([3, 4, 0, 0, -6, -8])
   const index = new IndexFlatCosine(2).add(x)

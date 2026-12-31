@@ -84,6 +84,34 @@ export interface RangeSearchResult extends SearchResult {
   lims: Uint32Array
 }
 
+const rangeBlockSize = 16
+
+// Keep the same four accumulators and reduction order as l2(). Every remaining
+// squared difference is nonnegative, so a partial sum can rule out a strict match.
+function rangeL2(x: Float32Array, i: number, data: Float32Array, j: number, d: number, bound: number) {
+  const end = i + d
+  let s0 = 0,
+    s1 = 0,
+    s2 = 0,
+    s3 = 0
+  while (i + 3 < end) {
+    const stop = Math.min(end, i + rangeBlockSize)
+    for (; i + 3 < stop; i += 4, j += 4) {
+      s0 += (x[i] - data[j]) ** 2
+      s1 += (x[i + 1] - data[j + 1]) ** 2
+      s2 += (x[i + 2] - data[j + 2]) ** 2
+      s3 += (x[i + 3] - data[j + 3]) ** 2
+    }
+    if (s0 + s1 + (s2 + s3) >= bound) {
+      return bound
+    }
+  }
+  for (; i < end; i++, j++) {
+    s0 += (x[i] - data[j]) ** 2
+  }
+  return s0 + s1 + (s2 + s3)
+}
+
 export class IndexFlat extends Index {
   private data: Float32Array = new Float32Array(0)
 
@@ -114,16 +142,21 @@ export class IndexFlat extends Index {
   rangeSearch(queries: Vectors, threshold: number): RangeSearchResult {
     if (typeof threshold !== 'number' || Number.isNaN(threshold))
       throw new RangeError('Expected a numeric threshold')
-    const { d, data, ntotal, ip } = this
-    const x = matrix(queries, d, this.metric === 'cosine')
+    const { d, data, ntotal, ip, metric } = this
+    const cosine = metric === 'cosine'
+    const x = matrix(queries, d, cosine)
     const lims = new Uint32Array(x.length / d + 1)
+    if ((!ip && threshold <= 0) || (cosine && threshold >= 1) || (ip && threshold === Infinity)) {
+      return { lims, labels: new Float64Array(0), distances: new Float64Array(0) }
+    }
     const bound = ip ? -threshold : threshold
+    const prune = !ip && d > rangeBlockSize && threshold < Infinity
     const labels: number[] = [],
       distances: number[] = []
     for (let i = 0, q = 1; i < x.length; i += d, q++) {
       for (let j = 0; j < ntotal; j++) {
-        const raw = cost(ip, x, i, data, j * d, d)
-        const score = this.metric === 'cosine' ? clampCosine(raw) : raw
+        const raw = prune ? rangeL2(x, i, data, j * d, d, bound) : cost(ip, x, i, data, j * d, d)
+        const score = cosine ? clampCosine(raw) : raw
         if (score < bound) {
           labels.push(this.label(j))
           distances.push(ip ? -score : score)
