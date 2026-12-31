@@ -173,6 +173,28 @@ test('bounded block encoding agrees with uneven append batches and handles faile
   assert.equal(huge.add([3e38]).ntotal, 2)
 })
 
+test('IVF-PQ handles query residuals beyond float32 range without overflowing the scores', () => {
+  const rows = [3e38, 2e38]
+  const ids = [77, 21]
+  const queries = [-3e38, -2e38, 2e38]
+  const flat = new IndexFlat(1).add(rows, ids)
+  const index = new IndexIVFPQ(1, 1, 1, 1, { storeVectors: true }).train(rows).add(rows, ids)
+  // Both codes reconstruct their original vectors exactly. The query minus
+  // the coarse centroid can exceed float32 even though both inputs fit.
+  for (const id of ids) {
+    assert.deepEqual(index.reconstruct(id), flat.reconstruct(id))
+  }
+  for (const model of [index, deserializeIndex(index.serialize()).precomputeTables()]) {
+    assert.deepEqual(model.search(queries, 2), flat.search(queries, 2))
+    assert.deepEqual(model.search(queries, 1, { rerank: 1 }), flat.search(queries, 1))
+    assert.deepEqual(model.search(queries, 1, { rerank: 2, filter: () => true }), flat.search(queries, 1))
+    assert.deepEqual(
+      model.search(queries, 1, { maxCodes: 1, rerank: 1 }),
+      flat.search(queries, 1, { filter: (id) => id === 77 }),
+    )
+  }
+})
+
 test('optional IVF-PQ L2 tables preserve recall and remain local to the trained model', () => {
   for (const opq of [false, 2]) {
     const index = new IndexIVFPQ(d, 9, 4, 4, { opq, nprobe: 5 })

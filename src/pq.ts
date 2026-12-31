@@ -138,7 +138,7 @@ export class ProductQuantizer {
   }
 
   /** @internal */
-  table(x: Float32Array, i: number, out: Float64Array, ip: boolean) {
+  table(x: Float32Array | Float64Array, i: number, out: Float64Array, ip: boolean) {
     const { M, dsub, ksub, books } = this
     for (let m = 0, j = 0; m < M; m++, i += dsub) {
       for (let c = 0; c < ksub; c++, j++) {

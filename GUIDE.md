@@ -152,7 +152,9 @@ An inverted file partitions rows by a coarse centroid. For each assigned vector 
 - For repeated L2 searches call `precomputeTables()` after training. It caches `8 * nlist * M * 2 ** nbits` bytes in RAM to share the query dot products across lists. `precomputedTableBytes` reports the allocation. `clearPrecomputedTables()` releases it. Direct and cached scoring can differ slightly through floating-point arithmetic.
 - With `storeVectors: true`, pass `{ rerank: 100 }` to rescore up to 100 candidates. Set the shortlist length to at least `k`. Reranking computes exact scores within the shortlist.
 
-For an exact reference using the stored vectors, set `rerank` to at least `ntotal`. For IVF-PQ, also set `nprobe` to `nlist` and omit `maxCodes`. This lets unfiltered searches skip compressed scoring. A smaller probe or code budget still limits which rows can be reranked.
+When the probed lists contain at most `rerank` rows or `maxCodes` is at most `rerank`, IVF-PQ scores the visited rows directly from the stored vectors. This decision is made per query, before filtering. The filter still runs once per visited ID in probe order. A smaller probe or code budget still limits which rows can be reranked.
+
+For an exact reference over the entire index, set `rerank` to at least `ntotal`. For IVF-PQ, also set `nprobe` to `nlist` and omit `maxCodes`.
 
 ## Optimized product quantization
 

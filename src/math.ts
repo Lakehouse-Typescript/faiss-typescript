@@ -72,7 +72,7 @@ export function normalizeL2(input: Vectors, d: number): Float32Array {
   return matrix(input, integer(d, 'd'), true)
 }
 
-export function l2(a: Float32Array, i: number, b: Float32Array, j: number, d: number): number {
+export function l2(a: Float32Array | Float64Array, i: number, b: Float32Array, j: number, d: number): number {
   let s0 = 0,
     s1 = 0,
     s2 = 0,
@@ -95,7 +95,13 @@ export function l2(a: Float32Array, i: number, b: Float32Array, j: number, d: nu
   return s0 + s1 + (s2 + s3)
 }
 
-export function dot(a: Float32Array, i: number, b: Float32Array, j: number, d: number): number {
+export function dot(
+  a: Float32Array | Float64Array,
+  i: number,
+  b: Float32Array,
+  j: number,
+  d: number,
+): number {
   let s0 = 0,
     s1 = 0,
     s2 = 0,

@@ -110,3 +110,25 @@ test('reranking respects IVF list order, probe limits and code budgets before fi
   assert.deepEqual([...index.search(query, 2, { ...opts, nprobe: 1 }).labels], [-1, -1])
   assert.deepEqual([...index.search(query, 2, { ...opts, maxCodes: 1 }).labels], [90, -1])
 })
+
+test('one IVF batch can switch between a partial shortlist and reranking an entire list', () => {
+  // Training at the two centers makes every residual code identical. The
+  // larger list drops ID 30 on the compressed tie, even for an exact match.
+  const index = new IndexIVFPQ(1, 2, 1, 1, { storeVectors: true })
+    .train([0, 0, 100, 100])
+    .add([0, 100, 1, 101, 2], [30, 50, 20, 40, 10])
+  const queries = [0, 100, 0]
+  for (const model of [index, deserializeIndex(index.serialize()).precomputeTables()]) {
+    const seen = []
+    const filter = (id) => {
+      seen.push(id)
+      return true
+    }
+    const result = model.search(queries, 2, { rerank: 2, filter })
+    assert.deepEqual([...result.labels], [20, 10, 50, 40, 20, 10])
+    assert.deepEqual([...result.distances], [1, 4, 0, 1, 1, 4])
+    assert.deepEqual(seen, [30, 20, 10, 50, 40, 30, 20, 10])
+    const limited = model.search(queries, 2, { rerank: 2, maxCodes: 2 })
+    assert.deepEqual([...limited.labels], [30, 20, 50, 40, 30, 20])
+  }
+})

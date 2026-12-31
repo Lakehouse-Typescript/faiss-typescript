@@ -53,6 +53,16 @@ function residuals(x: Float32Array, centers: Float32Array, d: number, ip: boolea
   return { residual, assignments }
 }
 
+// Preserve the codebook's float32 rounding where possible. Subtracting two
+// finite float32 values can overflow float32, but the query only needs scores.
+function queryResidual(y: Float32Array, q: number, centers: Float32Array, base: number, out: Float64Array) {
+  for (let j = 0; j < out.length; j++) {
+    const diff = y[q + j] - centers[base + j]
+    const rounded = Math.fround(diff)
+    out[j] = Number.isFinite(rounded) ? rounded : diff
+  }
+}
+
 abstract class CompressedIndex extends Index {
   readonly codeSize: number
   readonly opqIterations: number
@@ -234,25 +244,68 @@ abstract class CompressedIndex extends Index {
     return { filter, rerank, nprobe, maxCodes, useFlat }
   }
 
-  // Select IVF lists and build any lookup table shared by all lists for this query.
+  // Select IVF lists and skip lookup tables if every visited row will be reranked.
   private prepareQuery(
     y: Float32Array,
     q: number,
     coarse: Heap,
     table: Float64Array,
     products: Float64Array | undefined,
-  ) {
+    rerank: number | undefined,
+    maxCodes: number,
+  ): boolean {
     const { d, ip, partitions, centers, pq } = this
     if (partitions) {
       for (let c = 0; c < partitions; c++) {
         coarse.offer(cost(ip, y, q, centers, c * d, d), c)
       }
       coarse.sort()
+      if (rerank !== undefined && this.coversProbes(coarse, rerank, maxCodes)) {
+        return true
+      }
     }
     if (products) {
       pq.table(y, q, products, true)
     } else if (ip || !partitions) {
       pq.table(y, q, table, ip)
+    }
+    return false
+  }
+
+  // Count before filtering so the predicate still runs once per visited ID, in probe order.
+  private coversProbes(coarse: Heap, rerank: number, maxCodes: number) {
+    if (rerank >= maxCodes) {
+      return true
+    }
+    let rows = 0
+    for (let p = 0; p < coarse.limit; p++) {
+      rows += this.lists[coarse.ids[p]].size
+      if (rows > rerank) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private offerOriginal(x: Float32Array, q: number, row: number, id: number, result: Heap) {
+    const value = cost(this.ip, x, q, this.originals, row * this.d, this.d)
+    result.offer(this.metric === 'cosine' ? clampCosine(value) : value, id)
+  }
+
+  private scanOriginals(
+    x: Float32Array,
+    q: number,
+    list: PostingList,
+    count: number,
+    result: Heap,
+    filter: SearchOptions['filter'],
+  ) {
+    for (let i = 0; i < count; i++) {
+      const row = list.rows[i]
+      const id = this.label(row)
+      if (!filter || filter(id)) {
+        this.offerOriginal(x, q, row, id, result)
+      }
     }
   }
 
@@ -294,15 +347,20 @@ abstract class CompressedIndex extends Index {
       return searchFlat(this, this.originals, x, k, out, (row) => this.label(row), filter)
     }
     const y = this.project(x)
-    const heap = new Heap(Math.min(maxCodes, rerank ?? k))
-    const exact = rerank === undefined ? undefined : new Heap(Math.min(maxCodes, k))
+    const result = new Heap(Math.min(maxCodes, k))
+    let shortlist: Heap | undefined
     const coarse = new Heap(nprobe)
     const table = new Float64Array(pq.M * pq.ksub)
     const cache = this.precomputed
     const products = cache ? new Float64Array(table.length) : undefined
-    const residual = partitions && !ip && !cache ? new Float32Array(d) : undefined
+    const residual = partitions && !ip && !cache ? new Float64Array(d) : undefined
     for (let q = 0, o = 0; q < y.length; q += d, o += k) {
-      this.prepareQuery(y, q, coarse, table, products)
+      const direct = this.prepareQuery(y, q, coarse, table, products, rerank, maxCodes)
+      let heap = result
+      if (!direct && rerank !== undefined) {
+        shortlist ??= new Heap(rerank)
+        heap = shortlist
+      }
       let remaining = maxCodes
       for (let p = 0; p < nprobe && remaining > 0; p++) {
         const c = coarse.ids[p]
@@ -312,6 +370,10 @@ abstract class CompressedIndex extends Index {
           continue
         }
         remaining -= count
+        if (direct) {
+          this.scanOriginals(x, q, list, count, result, filter)
+          continue
+        }
         let bias = ip && partitions ? -coarse.keys[p] : 0
         if (cache && products) {
           // ||q - c - r||² = ||q - c||² + (||r||² + 2 c·r) - 2 q·r
@@ -321,25 +383,19 @@ abstract class CompressedIndex extends Index {
             table[j] = cache[start + j] - 2 * products[j]
           }
         } else if (residual) {
-          for (let j = 0; j < d; j++) {
-            residual[j] = y[q + j] - centers[c * d + j]
-          }
-          finite(residual)
+          queryResidual(y, q, centers, c * d, residual)
           pq.table(residual, 0, table, false)
         }
         this.scanList(list, count, table, bias, heap, filter)
       }
-      if (exact) {
+      if (heap !== result) {
         for (let i = 0; i < heap.size; i++) {
           const id = heap.ids[i]
-          const value = cost(ip, x, q, this.originals, this.row(id) * d, d)
-          exact.offer(this.metric === 'cosine' ? clampCosine(value) : value, id)
+          this.offerOriginal(x, q, this.row(id), id, result)
         }
         heap.size = 0
-        exact.write(out.labels, out.distances, o, ip)
-      } else {
-        heap.write(out.labels, out.distances, o, ip)
       }
+      result.write(out.labels, out.distances, o, ip)
     }
   }
 
