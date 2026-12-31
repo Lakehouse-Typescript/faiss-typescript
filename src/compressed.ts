@@ -16,7 +16,7 @@ import {
   type Vectors,
 } from './math.js'
 import { OPQMatrix, rotate } from './opq.js'
-import { IVFTable, ProductQuantizer } from './pq.js'
+import { PQTable, ProductQuantizer } from './pq.js'
 
 export interface PQOptions extends TrainingOptions {
   metric?: Metric
@@ -239,12 +239,11 @@ abstract class CompressedIndex extends Index {
     y: Float32Array,
     q: number,
     coarse: Heap,
-    table: Float64Array,
-    ivf: IVFTable | undefined,
+    table: PQTable,
     rerank: number | undefined,
     maxCodes: number,
   ): boolean {
-    const { d, ip, partitions, centers, pq } = this
+    const { d, ip, partitions, centers } = this
     if (partitions) {
       for (let c = 0; c < partitions; c++) {
         coarse.offer(cost(ip, y, q, centers, c * d, d), c)
@@ -254,11 +253,7 @@ abstract class CompressedIndex extends Index {
         return true
       }
     }
-    if (ivf) {
-      ivf.prepareQuery(q, table)
-    } else {
-      pq.table(y, q, table, ip)
-    }
+    table.prepareQuery(q)
     return false
   }
 
@@ -302,13 +297,13 @@ abstract class CompressedIndex extends Index {
   private scanList(
     list: PostingList | undefined,
     count: number,
-    table: Float64Array,
+    table: PQTable,
     bias: number,
     heap: Heap,
     filter: SearchOptions['filter'],
-    ivf?: IVFTable,
   ) {
     const { pq, packed, codeSize, scales, ip } = this
+    const { values, cutoff } = table
     const cosine = this.metric === 'cosine'
     let bound = heap.bound
     for (let i = 0; i < count; i++) {
@@ -316,9 +311,9 @@ abstract class CompressedIndex extends Index {
       if (filter && !filter(this.label(row))) {
         continue
       }
-      let value = pq.lookup(table, packed, row * codeSize) + bias
-      if (ivf && (ip ? Math.abs(value) < ivf.cutoff : value <= ivf.cutoff)) {
-        value = pq.residualScore(ivf, packed, row * codeSize)
+      let value = pq.lookup(values, packed, row * codeSize) + bias
+      if (ip ? Math.abs(value) < cutoff : value <= cutoff) {
+        value = pq.decodedScore(table, packed, row * codeSize)
       }
       if (cosine) {
         value = clampCosine(value * scales[row])
@@ -332,7 +327,7 @@ abstract class CompressedIndex extends Index {
   }
 
   protected searchRows(x: Float32Array, k: number, out: SearchResult, options: SearchOptions) {
-    const { d, ip, partitions, pq, centers } = this
+    const { d, ip, pq, centers } = this
     const { filter, rerank, nprobe, maxCodes, useFlat } = this.planSearch(k, options)
     if (!maxCodes || !x.length) {
       return
@@ -344,10 +339,9 @@ abstract class CompressedIndex extends Index {
     const result = new Heap(Math.min(maxCodes, k))
     let shortlist: Heap | undefined
     const coarse = new Heap(nprobe)
-    const table = new Float64Array(pq.M * pq.ksub)
-    const ivf = partitions ? new IVFTable(pq, y, centers, ip, this.precomputed) : undefined
+    const table = new PQTable(pq, y, centers, ip, this.precomputed)
     for (let q = 0, o = 0; q < y.length; q += d, o += k) {
-      const direct = this.prepareQuery(y, q, coarse, table, ivf, rerank, maxCodes)
+      const direct = this.prepareQuery(y, q, coarse, table, rerank, maxCodes)
       let heap = result
       if (!direct && rerank !== undefined) {
         shortlist ??= new Heap(rerank)
@@ -366,8 +360,8 @@ abstract class CompressedIndex extends Index {
           this.scanOriginals(x, q, list, count, result, filter)
           continue
         }
-        const bias = ivf ? ivf.prepareList(c, coarse.keys[p], table) : 0
-        this.scanList(list, count, table, bias, heap, filter, ivf)
+        const bias = list ? table.prepareList(c, coarse.keys[p]) : 0
+        this.scanList(list, count, table, bias, heap, filter)
       }
       if (heap !== result) {
         for (let i = 0; i < heap.size; i++) {

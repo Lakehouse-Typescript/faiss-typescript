@@ -122,6 +122,8 @@ The `centroids` getter returns a copy in `[M, ksub, dsub]` order. Use `ProductQu
 
 For a searchable compressed index use `new IndexPQ(d, M, nbits, options)`. Read `codes`, `quantizer` and `rotationMatrix` for detached copies of the model data.
 
+For inner product and cosine, large terms with opposite signs can hide a small score when the block scores are added. PQ and IVF-PQ estimate the size of those terms from the query and the largest absolute codebook value in each coordinate. IVF-PQ also accounts for the coarse centroid. When the score is small relative to that estimate, search recomputes the dot product from the packed code before selecting candidates. This works without `storeVectors` and can cost more when many scores are near zero.
+
 ### Training
 
 Supply at least `K = max(2 ** nbits, nlist)` examples, using `nlist = 0` for plain PQ. Choose training examples that reflect future queries and database rows. The trainer samples uniformly using a seeded reservoir, initializes with distance-weighted k-means++ and runs Lloyd updates. Empty clusters receive high-error training rows.
@@ -145,8 +147,6 @@ const top = index.search(queries, 10, { nprobe: 20, maxCodes: 5000 })
 ```
 
 An inverted file partitions rows by a coarse centroid. For each assigned vector `x` with centroid `c` the product quantizer encodes `x - c`. Inner product and cosine use spherical coarse clustering. Search chooses nearby lists and scores the residual codes. Squared L2 uses query residuals. See the [Faiss IVF-PQ reference](https://faiss.ai/cpp_api/struct/structfaiss_1_1IndexIVFPQ.html).
-
-For inner product and cosine, search adds the centroid and residual dot products. Large terms can cancel and hide a small score. When a score is close to zero relative to the query norm, search recomputes it from the packed vector before selecting candidates. This works without `storeVectors` and can cost more when many vectors are nearly orthogonal to the query.
 
 - `nprobe` defaults to 1. Increase toward `nlist` to search more lists. A per-query override applies to the current batch. Probing every list still uses compressed scores.
 - `maxCodes` caps visited entries per query, including entries skipped by a filter. The default visits every entry of the selected lists.

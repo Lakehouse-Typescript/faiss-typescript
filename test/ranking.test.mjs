@@ -77,6 +77,35 @@ for (const metric of ['l2', 'ip', 'cosine']) {
 }
 
 for (const metric of ['ip', 'cosine']) {
+  test(`PQ preserves small ${metric} scores when different blocks cancel`, () => {
+    // Both rows are unit vectors and decode exactly. The first and last
+    // blocks cancel, leaving only the second block to decide the winner.
+    const rows = [
+      [0.5, -0.5, 0.5, 0, -0.5],
+      [0.5, 0.5, 0.5, 0, -0.5],
+    ]
+    const ids = [7, 91]
+    const queries = [
+      [2 ** 64, 1, 0, 0, 2 ** 64],
+      [0, 0, 0, 0, 0],
+      [2 ** 64, -1, 0, 0, 2 ** 64],
+    ]
+    const flat = new IndexFlat(5, metric).add(rows, ids)
+    assert.deepEqual([...flat.search(queries, 1).labels], [91, 7, 7])
+    for (const storeVectors of [false, true]) {
+      const index = new IndexPQ(5, 5, 1, { metric, storeVectors }).train(rows).add(rows, ids)
+      for (const id of ids) {
+        assert.deepEqual(index.reconstruct(id), flat.reconstruct(id))
+      }
+      assert.deepEqual(index.search(queries, 2), flat.search(queries, 2))
+      const restored = deserializeIndex(index.serialize())
+      assert.deepEqual(
+        restored.search(queries, 1, storeVectors ? { rerank: 1 } : {}),
+        flat.search(queries, 1),
+      )
+    }
+  })
+
   test(`IVF-PQ preserves small ${metric} scores before trimming the shortlist`, () => {
     const rows = [
       [0, -1],
@@ -127,6 +156,34 @@ for (const metric of ['ip', 'cosine']) {
     }
   })
 }
+
+test('PQ and IVF-PQ account for large codebook values even with a small query', () => {
+  const big = 2 ** 64
+  const rows = [
+    [big, -1, 0, 0, -big, 4],
+    [big, 1, 0, 0, -big, 4],
+    [-big, 1, 0, 0, big, 4],
+    [-big, -1, 0, 0, big, 4],
+  ]
+  const query = [1, 1, 0, 0, 1, 1]
+  const flat = new IndexFlat(6, 'ip').add(rows)
+  const expected = flat.search(query, 4)
+  assert.deepEqual([...expected.distances], [5, 5, 3, 3])
+  const options = { metric: 'ip', storeVectors: true }
+  // With six blocks the lookup gives 4 for every row. With three blocks
+  // the smaller terms also disappear inside the individual dot products.
+  for (const index of [
+    new IndexPQ(6, 6, 1, options),
+    new IndexIVFPQ(6, 1, 6, 1, options),
+    new IndexPQ(6, 3, 2, options),
+    new IndexIVFPQ(6, 1, 3, 2, options),
+  ]) {
+    index.train(rows).add(rows)
+    assert.deepEqual(index.search(query, 4), expected)
+    const restored = deserializeIndex(index.serialize())
+    assert.deepEqual(restored.search(query, 1, { rerank: 1 }), flat.search(query, 1))
+  }
+})
 
 test('reranking respects IVF list order, probe limits and code budgets before filtering', () => {
   const data = [

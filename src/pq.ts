@@ -7,6 +7,7 @@ export class ProductQuantizer {
   readonly ksub: number
   readonly codeSize: number
   private books: Float32Array = new Float32Array(0)
+  private maxima: Float32Array | undefined
   private readonly options: Required<TrainingOptions>
 
   constructor(
@@ -66,6 +67,7 @@ export class ProductQuantizer {
       )
     }
     this.books = books
+    this.maxima = undefined
   }
 
   private ready() {
@@ -173,15 +175,37 @@ export class ProductQuantizer {
     }
   }
 
-  /** @internal Combine the centroid and residual before scoring a cancellation-prone row. */
-  residualScore(ivf: IVFTable, codes: Uint8Array, start: number) {
-    const { query, centers, offset, center, ip, scratch } = ivf
+  /** @internal Bound the sum of absolute products for any code, including cancellation within blocks. */
+  productBound(query: Float32Array, offset: number) {
+    const { d, dsub, ksub, books } = this
+    if (!this.maxima) {
+      const maxima = new Float32Array(d)
+      for (let i = 0; i < d; i += dsub) {
+        for (let k = 0; k < ksub; k++) {
+          const base = i * ksub + k * dsub
+          for (let j = 0; j < dsub; j++) {
+            maxima[i + j] = Math.max(maxima[i + j], Math.abs(books[base + j]))
+          }
+        }
+      }
+      this.maxima = maxima
+    }
+    let bound = 0
+    for (let i = 0; i < d; i++) {
+      bound += Math.abs(query[offset + i]) * this.maxima[i]
+    }
+    return bound
+  }
+
+  /** @internal Score a cancellation-prone row directly from its packed code. */
+  decodedScore(table: PQTable, codes: Uint8Array, start: number) {
+    const { query, centers, offset, center, ip, scratch } = table
     const { M, d, dsub, ksub, books } = this
     let sum = 0
     for (let m = 0, j = 0; m < M; m++) {
       const book = (m * ksub + this.code(codes, start, m)) * dsub
       for (let h = 0; h < dsub; h++, j++) {
-        const component = centers[center + j] + books[book + h]
+        const component = books[book + h] + (centers.length ? centers[center + j] : 0)
         if (ip) {
           scratch[j] = component
         } else {
@@ -242,13 +266,15 @@ export class ProductQuantizer {
   }
 }
 
-/** @internal Per-search scratch space for IVF-PQ scoring. */
-export class IVFTable {
+/** @internal Per-search lookup table and scratch space for PQ and IVF-PQ. */
+export class PQTable {
   offset = 0
   center = 0
-  cutoff = 0
+  // Plain L2 scores are nonnegative and never need a second pass.
+  cutoff = -1
   private norm2 = 0
-  readonly scratch: Float64Array
+  private buffer: Float64Array | undefined
+  readonly values: Float64Array
 
   constructor(
     private readonly pq: ProductQuantizer,
@@ -257,32 +283,40 @@ export class IVFTable {
     readonly ip: boolean,
     private readonly cache: Float64Array | undefined,
   ) {
-    this.scratch = new Float64Array(cache ? pq.M * pq.ksub : pq.d)
+    this.values = new Float64Array(pq.M * pq.ksub)
   }
 
-  prepareQuery(offset: number, table: Float64Array) {
+  get scratch(): Float64Array {
+    return (this.buffer ??= new Float64Array(this.cache ? this.values.length : this.pq.d))
+  }
+
+  prepareQuery(offset: number) {
     this.offset = offset
-    if (this.ip) {
-      // Spherical centroids have unit norm. Scale by the query norm because
-      // large terms can cancel even within the coarse dot product itself.
-      const norm = Math.sqrt(dot(this.query, offset, this.query, offset, this.pq.d))
-      this.cutoff = Math.sqrt(Number.EPSILON) * this.pq.d * norm
-      this.pq.table(this.query, offset, table, true)
+    const { ip, pq, query, centers, values } = this
+    if (ip || !centers.length) {
+      pq.table(query, offset, values, ip)
+      // One plain block already uses the same reduction order as flat search.
+      if (ip && (centers.length || pq.M > 1)) {
+        // Spherical IVF centroids add at most the query norm to the bound.
+        const coarse = centers.length ? Math.sqrt(dot(query, offset, query, offset, pq.d)) : 0
+        this.cutoff = Math.sqrt(Number.EPSILON) * pq.d * (pq.productBound(query, offset) + coarse)
+      }
     } else if (this.cache) {
-      this.norm2 = dot(this.query, offset, this.query, offset, this.pq.d)
-      this.pq.table(this.query, offset, this.scratch, true)
+      this.norm2 = dot(query, offset, query, offset, pq.d)
+      pq.table(query, offset, this.scratch, true)
     }
   }
 
   // Return the list's additive bias. Recheck scores at risk of losing
   // half their significant bits before pruning them from the shortlist.
-  prepareList(list: number, coarseCost: number, table: Float64Array) {
-    const { pq, query, offset, centers, scratch, cache } = this
+  prepareList(list: number, coarseCost: number) {
+    const { pq, query, offset, centers, cache, values: table } = this
     const base = list * pq.d
     this.center = base
     if (this.ip) {
       return -coarseCost
     }
+    const scratch = this.scratch
     if (cache) {
       // ||q - c - r||² = ||q - c||² + (||r||² + 2 c·r) - 2 q·r
       const start = list * table.length
