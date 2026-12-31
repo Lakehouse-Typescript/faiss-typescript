@@ -76,6 +76,58 @@ for (const metric of ['l2', 'ip', 'cosine']) {
   })
 }
 
+for (const metric of ['ip', 'cosine']) {
+  test(`IVF-PQ preserves small ${metric} scores before trimming the shortlist`, () => {
+    const rows = [
+      [0, -1],
+      [0, 1],
+    ]
+    const ids = [7, 91]
+    const queries = [
+      [2 ** 64, 1],
+      [2 ** 64, -1],
+      [0, 0],
+    ]
+    // Both rows decode exactly. The centroid contributes 2**64 before
+    // normalization, enough to hide the +/-1 term in the residual score.
+    const training = [...rows, [1, 0], [1, 0]]
+    const flat = new IndexFlat(2, metric).add(rows, ids)
+    for (const storeVectors of [false, true]) {
+      const index = new IndexIVFPQ(2, 1, 1, 2, { metric, storeVectors }).train(training).add(rows, ids)
+      for (const id of ids) {
+        assert.deepEqual(index.reconstruct(id), flat.reconstruct(id))
+      }
+      assert.deepEqual(index.search(queries, 2), flat.search(queries, 2))
+      const restored = deserializeIndex(index.serialize())
+      assert.deepEqual(
+        restored.search(queries, 1, storeVectors ? { rerank: 1 } : {}),
+        flat.search(queries, 1),
+      )
+    }
+  })
+
+  test(`IVF-PQ handles cancellation inside the coarse ${metric} score`, () => {
+    const rows = [
+      [0, -1, 0, 0, 0],
+      [0, 1, 0, 0, 0],
+    ]
+    const big = 2 ** 64
+    const queries = [
+      [big, 1, 0, 1, -big],
+      [-big, -1, 0, 1, big],
+    ]
+    const expected = new IndexFlat(5, metric).add(rows).search(queries, 2)
+    // The first and last coordinates cancel in the coarse score itself.
+    // The residual lookup loses the second coordinate in both cases.
+    for (const middle of [0, 1]) {
+      const center = [1, 0, 0, middle, 1]
+      const training = [...rows, ...Array(6).fill(center)]
+      const index = new IndexIVFPQ(5, 1, 5, 3, { metric }).train(training).add(rows)
+      assert.deepEqual(index.search(queries, 2), expected)
+    }
+  })
+}
+
 test('reranking respects IVF list order, probe limits and code budgets before filtering', () => {
   const data = [
     [9, 9],

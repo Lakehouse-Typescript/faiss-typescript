@@ -16,7 +16,7 @@ import {
   type Vectors,
 } from './math.js'
 import { OPQMatrix, rotate } from './opq.js'
-import { IVFL2Table, ProductQuantizer } from './pq.js'
+import { IVFTable, ProductQuantizer } from './pq.js'
 
 export interface PQOptions extends TrainingOptions {
   metric?: Metric
@@ -240,7 +240,7 @@ abstract class CompressedIndex extends Index {
     q: number,
     coarse: Heap,
     table: Float64Array,
-    l2: IVFL2Table | undefined,
+    ivf: IVFTable | undefined,
     rerank: number | undefined,
     maxCodes: number,
   ): boolean {
@@ -254,8 +254,8 @@ abstract class CompressedIndex extends Index {
         return true
       }
     }
-    if (l2) {
-      l2.prepareQuery(q)
+    if (ivf) {
+      ivf.prepareQuery(q, table)
     } else {
       pq.table(y, q, table, ip)
     }
@@ -306,7 +306,7 @@ abstract class CompressedIndex extends Index {
     bias: number,
     heap: Heap,
     filter: SearchOptions['filter'],
-    l2?: IVFL2Table,
+    ivf?: IVFTable,
   ) {
     const { pq, packed, codeSize, scales, ip } = this
     const cosine = this.metric === 'cosine'
@@ -317,8 +317,8 @@ abstract class CompressedIndex extends Index {
         continue
       }
       let value = pq.lookup(table, packed, row * codeSize) + bias
-      if (l2 && value <= l2.cutoff) {
-        value = pq.residualDistance(l2, packed, row * codeSize)
+      if (ivf && (ip ? Math.abs(value) < ivf.cutoff : value <= ivf.cutoff)) {
+        value = pq.residualScore(ivf, packed, row * codeSize)
       }
       if (cosine) {
         value = clampCosine(value * scales[row])
@@ -345,9 +345,9 @@ abstract class CompressedIndex extends Index {
     let shortlist: Heap | undefined
     const coarse = new Heap(nprobe)
     const table = new Float64Array(pq.M * pq.ksub)
-    const l2 = partitions && !ip ? new IVFL2Table(pq, y, centers, this.precomputed) : undefined
+    const ivf = partitions ? new IVFTable(pq, y, centers, ip, this.precomputed) : undefined
     for (let q = 0, o = 0; q < y.length; q += d, o += k) {
-      const direct = this.prepareQuery(y, q, coarse, table, l2, rerank, maxCodes)
+      const direct = this.prepareQuery(y, q, coarse, table, ivf, rerank, maxCodes)
       let heap = result
       if (!direct && rerank !== undefined) {
         shortlist ??= new Heap(rerank)
@@ -366,11 +366,8 @@ abstract class CompressedIndex extends Index {
           this.scanOriginals(x, q, list, count, result, filter)
           continue
         }
-        let bias = ip && partitions ? -coarse.keys[p] : 0
-        if (l2) {
-          bias = l2.prepareList(c, coarse.keys[p], table)
-        }
-        this.scanList(list, count, table, bias, heap, filter, l2)
+        const bias = ivf ? ivf.prepareList(c, coarse.keys[p], table) : 0
+        this.scanList(list, count, table, bias, heap, filter, ivf)
       }
       if (heap !== result) {
         for (let i = 0; i < heap.size; i++) {

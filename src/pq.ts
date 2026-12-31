@@ -173,21 +173,25 @@ export class ProductQuantizer {
     }
   }
 
-  /** @internal Score one packed row without subtracting nearly equal large terms. */
-  residualDistance(l2: IVFL2Table, codes: Uint8Array, start: number) {
-    const { query, centers } = l2
-    let i = l2.offset
-    let base = l2.center
-    const { M, dsub, ksub, books } = this
+  /** @internal Combine the centroid and residual before scoring a cancellation-prone row. */
+  residualScore(ivf: IVFTable, codes: Uint8Array, start: number) {
+    const { query, centers, offset, center, ip, scratch } = ivf
+    const { M, d, dsub, ksub, books } = this
     let sum = 0
-    for (let m = 0; m < M; m++, i += dsub, base += dsub) {
+    for (let m = 0, j = 0; m < M; m++) {
       const book = (m * ksub + this.code(codes, start, m)) * dsub
-      for (let h = 0; h < dsub; h++) {
-        const delta = query[i + h] - (centers[base + h] + books[book + h])
-        sum += delta * delta
+      for (let h = 0; h < dsub; h++, j++) {
+        const component = centers[center + j] + books[book + h]
+        if (ip) {
+          scratch[j] = component
+        } else {
+          const delta = query[offset + j] - component
+          sum += delta * delta
+        }
       }
     }
-    return sum
+    // Match the reduction order of flat inner product search.
+    return ip ? dot(scratch, 0, query, offset, d) : sum
   }
 
   /** @internal */
@@ -238,26 +242,33 @@ export class ProductQuantizer {
   }
 }
 
-/** @internal Per-search scratch space for direct and cached IVF-PQ squared distances. */
-export class IVFL2Table {
+/** @internal Per-search scratch space for IVF-PQ scoring. */
+export class IVFTable {
   offset = 0
   center = 0
   cutoff = 0
   private norm2 = 0
-  private readonly scratch: Float64Array
+  readonly scratch: Float64Array
 
   constructor(
     private readonly pq: ProductQuantizer,
     readonly query: Float32Array,
     readonly centers: Float32Array,
+    readonly ip: boolean,
     private readonly cache: Float64Array | undefined,
   ) {
     this.scratch = new Float64Array(cache ? pq.M * pq.ksub : pq.d)
   }
 
-  prepareQuery(offset: number) {
+  prepareQuery(offset: number, table: Float64Array) {
     this.offset = offset
-    if (this.cache) {
+    if (this.ip) {
+      // Spherical centroids have unit norm. Scale by the query norm because
+      // large terms can cancel even within the coarse dot product itself.
+      const norm = Math.sqrt(dot(this.query, offset, this.query, offset, this.pq.d))
+      this.cutoff = Math.sqrt(Number.EPSILON) * this.pq.d * norm
+      this.pq.table(this.query, offset, table, true)
+    } else if (this.cache) {
       this.norm2 = dot(this.query, offset, this.query, offset, this.pq.d)
       this.pq.table(this.query, offset, this.scratch, true)
     }
@@ -265,18 +276,21 @@ export class IVFL2Table {
 
   // Return the list's additive bias. Recheck scores at risk of losing
   // half their significant bits before pruning them from the shortlist.
-  prepareList(list: number, coarseDistance: number, table: Float64Array) {
+  prepareList(list: number, coarseCost: number, table: Float64Array) {
     const { pq, query, offset, centers, scratch, cache } = this
     const base = list * pq.d
     this.center = base
+    if (this.ip) {
+      return -coarseCost
+    }
     if (cache) {
       // ||q - c - r||² = ||q - c||² + (||r||² + 2 c·r) - 2 q·r
       const start = list * table.length
       for (let j = 0; j < table.length; j++) {
         table[j] = cache[start + j] - 2 * scratch[j]
       }
-      this.cutoff = Math.sqrt(Number.EPSILON) * pq.d * (this.norm2 + coarseDistance)
-      return coarseDistance
+      this.cutoff = Math.sqrt(Number.EPSILON) * pq.d * (this.norm2 + coarseCost)
+      return coarseCost
     }
     // Rounding q - c to float32 creates false ties and can overflow.
     // Here cancellation occurs before squaring, so square the relative cutoff.
@@ -284,7 +298,7 @@ export class IVFL2Table {
       scratch[j] = query[offset + j] - centers[base + j]
     }
     pq.table(scratch, 0, table, false)
-    this.cutoff = Number.EPSILON * coarseDistance
+    this.cutoff = Number.EPSILON * coarseCost
     return 0
   }
 }

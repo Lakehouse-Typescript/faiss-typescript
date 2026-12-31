@@ -144,7 +144,9 @@ index.train(training).add(database)
 const top = index.search(queries, 10, { nprobe: 20, maxCodes: 5000 })
 ```
 
-An inverted file partitions rows by a coarse centroid. For each assigned vector `x` with centroid `c` the product quantizer encodes `x - c`. Inner product and cosine use spherical coarse clustering. Search chooses nearby lists and scores the residual codes. Inner product adds the coarse contribution. Squared L2 uses query residuals. See the [Faiss IVF-PQ reference](https://faiss.ai/cpp_api/struct/structfaiss_1_1IndexIVFPQ.html).
+An inverted file partitions rows by a coarse centroid. For each assigned vector `x` with centroid `c` the product quantizer encodes `x - c`. Inner product and cosine use spherical coarse clustering. Search chooses nearby lists and scores the residual codes. Squared L2 uses query residuals. See the [Faiss IVF-PQ reference](https://faiss.ai/cpp_api/struct/structfaiss_1_1IndexIVFPQ.html).
+
+For inner product and cosine, search adds the centroid and residual dot products. Large terms can cancel and hide a small score. When a score is close to zero relative to the query norm, search recomputes it from the packed vector before selecting candidates. This works without `storeVectors` and can cost more when many vectors are nearly orthogonal to the query.
 
 - `nprobe` defaults to 1. Increase toward `nlist` to search more lists. A per-query override applies to the current batch. Probing every list still uses compressed scores.
 - `maxCodes` caps visited entries per query, including entries skipped by a filter. The default visits every entry of the selected lists.
