@@ -16,7 +16,7 @@ import {
   type Vectors,
 } from './math.js'
 import { OPQMatrix, rotate } from './opq.js'
-import { ProductQuantizer } from './pq.js'
+import { IVFL2Table, ProductQuantizer } from './pq.js'
 
 export interface PQOptions extends TrainingOptions {
   metric?: Metric
@@ -51,16 +51,6 @@ function residuals(x: Float32Array, centers: Float32Array, d: number, ip: boolea
   }
   finite(residual)
   return { residual, assignments }
-}
-
-// Preserve the codebook's float32 rounding where possible. Subtracting two
-// finite float32 values can overflow float32, but the query only needs scores.
-function queryResidual(y: Float32Array, q: number, centers: Float32Array, base: number, out: Float64Array) {
-  for (let j = 0; j < out.length; j++) {
-    const diff = y[q + j] - centers[base + j]
-    const rounded = Math.fround(diff)
-    out[j] = Number.isFinite(rounded) ? rounded : diff
-  }
 }
 
 abstract class CompressedIndex extends Index {
@@ -250,7 +240,7 @@ abstract class CompressedIndex extends Index {
     q: number,
     coarse: Heap,
     table: Float64Array,
-    products: Float64Array | undefined,
+    l2: IVFL2Table | undefined,
     rerank: number | undefined,
     maxCodes: number,
   ): boolean {
@@ -264,9 +254,9 @@ abstract class CompressedIndex extends Index {
         return true
       }
     }
-    if (products) {
-      pq.table(y, q, products, true)
-    } else if (ip || !partitions) {
+    if (l2) {
+      l2.prepareQuery(q)
+    } else {
       pq.table(y, q, table, ip)
     }
     return false
@@ -316,6 +306,7 @@ abstract class CompressedIndex extends Index {
     bias: number,
     heap: Heap,
     filter: SearchOptions['filter'],
+    l2?: IVFL2Table,
   ) {
     const { pq, packed, codeSize, scales, ip } = this
     const cosine = this.metric === 'cosine'
@@ -326,6 +317,9 @@ abstract class CompressedIndex extends Index {
         continue
       }
       let value = pq.lookup(table, packed, row * codeSize) + bias
+      if (l2 && value <= l2.cutoff) {
+        value = pq.residualDistance(l2, packed, row * codeSize)
+      }
       if (cosine) {
         value = clampCosine(value * scales[row])
       }
@@ -351,11 +345,9 @@ abstract class CompressedIndex extends Index {
     let shortlist: Heap | undefined
     const coarse = new Heap(nprobe)
     const table = new Float64Array(pq.M * pq.ksub)
-    const cache = this.precomputed
-    const products = cache ? new Float64Array(table.length) : undefined
-    const residual = partitions && !ip && !cache ? new Float64Array(d) : undefined
+    const l2 = partitions && !ip ? new IVFL2Table(pq, y, centers, this.precomputed) : undefined
     for (let q = 0, o = 0; q < y.length; q += d, o += k) {
-      const direct = this.prepareQuery(y, q, coarse, table, products, rerank, maxCodes)
+      const direct = this.prepareQuery(y, q, coarse, table, l2, rerank, maxCodes)
       let heap = result
       if (!direct && rerank !== undefined) {
         shortlist ??= new Heap(rerank)
@@ -375,18 +367,10 @@ abstract class CompressedIndex extends Index {
           continue
         }
         let bias = ip && partitions ? -coarse.keys[p] : 0
-        if (cache && products) {
-          // ||q - c - r||² = ||q - c||² + (||r||² + 2 c·r) - 2 q·r
-          bias = coarse.keys[p]
-          const start = c * table.length
-          for (let j = 0; j < table.length; j++) {
-            table[j] = cache[start + j] - 2 * products[j]
-          }
-        } else if (residual) {
-          queryResidual(y, q, centers, c * d, residual)
-          pq.table(residual, 0, table, false)
+        if (l2) {
+          bias = l2.prepareList(c, coarse.keys[p], table)
         }
-        this.scanList(list, count, table, bias, heap, filter)
+        this.scanList(list, count, table, bias, heap, filter, l2)
       }
       if (heap !== result) {
         for (let i = 0; i < heap.size; i++) {

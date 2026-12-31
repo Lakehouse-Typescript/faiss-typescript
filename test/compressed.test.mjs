@@ -173,6 +173,42 @@ test('bounded block encoding agrees with uneven append batches and handles faile
   assert.equal(huge.add([3e38]).ntotal, 2)
 })
 
+test('IVF-PQ keeps fractional query offsets when a large centroid would round them away', () => {
+  const rows = [0, 4, 2 ** 26, 2 ** 26]
+  const index = new IndexIVFPQ(1, 1, 1, 2).train(rows).add(rows)
+  // The float32 residual of 2.5 from the centroid 2**25 rounds to the midpoint.
+  const query = [2.5, 1.5, 5.25]
+  const expected = new IndexFlat(1).add(rows).search(query, 2)
+  assert.deepEqual(index.search(query, 2), expected)
+  assert.deepEqual(index.precomputeTables().search(query, 2), expected)
+})
+
+test('IVF-PQ resolves cancellation before truncating a cached shortlist', () => {
+  // Two lists, each with a large residual on the first axis. The third
+  // axis decides the winner and its three-bit code spans two bytes.
+  const rows = Array.from({ length: 32 }, (_, i) => [i & 8 ? 2 ** 64 : 0, i & 16 ? 2 ** 70 : 0, i & 7])
+  const ids = rows.map((_, i) => 90 + 10 * i)
+  const index = new IndexIVFPQ(3, 2, 3, 3, { storeVectors: true }).train(rows).add(rows, ids)
+  const queries = [
+    [0, 0, 1],
+    [1, 0, 1],
+    [2 ** 64, 2 ** 70, 5],
+  ]
+  const flat = new IndexFlat(3).add(rows, ids)
+  const restored = deserializeIndex(index.serialize()).precomputeTables()
+  assert.deepEqual(restored.search(queries, 4), flat.search(queries, 4))
+  const seen = []
+  const filter = (id) => {
+    seen.push(id)
+    return true
+  }
+  const result = restored.search(queries[0], 1, { maxCodes: 2, rerank: 1, filter })
+  assert.deepEqual(result, flat.search(queries[0], 1))
+  assert.deepEqual(seen, [90, 100])
+  restored.clearPrecomputedTables()
+  assert.deepEqual(restored.search(queries, 4), flat.search(queries, 4))
+})
+
 test('IVF-PQ handles query residuals beyond float32 range without overflowing the scores', () => {
   const rows = [3e38, 2e38]
   const ids = [77, 21]
