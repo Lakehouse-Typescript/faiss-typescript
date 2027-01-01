@@ -1,3 +1,5 @@
+// Run `npm run demo` from the repository root.
+
 import { IndexFlatCosine, IndexIVFPQ, IndexHNSWFlat, deserializeIndex } from 'faiss-typescript'
 
 // A small catalog with a durable ID per row.

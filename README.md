@@ -2,7 +2,7 @@
 
 Search dense vectors in Node.js and browsers. This independent TypeScript library provides exact nearest neighbors, HNSW, product quantization, residual IVF-PQ and learned OPQ rotations. It ships as ESM with TypeScript declarations and zero runtime dependencies.
 
-Node.js 20+ · [Quick start](#start-with-exact-search) · [Install from source](#install-from-source) · [Next step](#combine-text-and-vector-matches) · [API and tuning](https://github.com/Lakehouse-Typescript/faiss-typescript/blob/main/GUIDE.md) · [Runnable example](examples/search.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js 20+ · [Quick start](#start-with-exact-search) · [Install from source](#install-from-source) · [Combine text and vector matches](#combine-text-and-vector-matches) · [API and tuning](https://github.com/Lakehouse-Typescript/faiss-typescript/blob/main/GUIDE.md) · [Runnable example](examples/search.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Start with exact search
 
@@ -83,7 +83,7 @@ npm pack
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command imports `IndexFlatL2` from the archive and prints its name.
+Run these commands from the repository root to test the package in a temporary project. The final command prints `IndexFlatL2`, confirming that the installed package exports it.
 
 ```sh
 npm install

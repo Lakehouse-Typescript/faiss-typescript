@@ -1,5 +1,9 @@
 # Vector search guide
 
+[Project overview](README.md) · [Quick start](README.md#start-with-exact-search)
+
+[Input and result layout](#input-and-result-layout) · [Lifecycle and numeric IDs](#lifecycle-and-numeric-ids) · [Exact search with signed 64-bit IDs](#exact-search-with-signed-64-bit-ids) · [HNSW](#hnsw) · [Product quantization](#product-quantization) · [Residual IVF-PQ](#residual-ivf-pq) · [Optimized product quantization](#optimized-product-quantization) · [Factory and snapshots](#factory-and-snapshots) · [Verification](#verification)
+
 ## Input and result layout
 
 Every index takes the dimension `d` at construction. Pass a `number[]`, `Float32Array`, `Float64Array` or an array of such rows. Each coordinate must be finite after conversion to float32. Flat buffers contain complete rows in sequence. A row-major `Float32Array` gives the shortest path through validation. Indexes own the data they retain.
