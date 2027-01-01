@@ -7,7 +7,7 @@ import { metricType, type Metric } from './math.js'
 
 export { Index, type IndexKind, type SearchOptions, type SearchResult } from './base.js'
 export { IndexFlat, IndexFlatL2, IndexFlatIP, IndexFlatCosine, type RangeSearchResult } from './flat.js'
-export type { ArrowBatch, ArrowColumns } from './arrow.js'
+export type { ArrowBatch, ArrowColumns, ArrowVector } from './arrow.js'
 export { IndexFlat64, type SearchResult64, type SearchOptions64 } from './flat64.js'
 export { IndexPQ, IndexIVFPQ, type PQOptions, type IVFPQOptions } from './compressed.js'
 export { IndexHNSWFlat, type HNSWOptions } from './hnsw.js'

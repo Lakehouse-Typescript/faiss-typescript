@@ -2,7 +2,7 @@
 
 Search dense vectors in Node.js and browsers. This independent TypeScript library provides exact nearest neighbors, HNSW, product quantization, residual IVF-PQ and learned OPQ rotations. It ships as ESM with TypeScript declarations and zero runtime dependencies.
 
-Node.js 20+ · [Quick start](#start-with-exact-search) · [Next step](#combine-text-and-vector-matches) · [API and tuning](https://github.com/Lakehouse-Typescript/faiss-typescript/blob/main/GUIDE.md) · [Runnable example](examples/search.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js 20+ · [Quick start](#start-with-exact-search) · [Install from source](#install-from-source) · [Next step](#combine-text-and-vector-matches) · [API and tuning](https://github.com/Lakehouse-Typescript/faiss-typescript/blob/main/GUIDE.md) · [Runnable example](examples/search.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Start with exact search
 
@@ -80,3 +80,15 @@ npm pack
 ```
 
 `npm pack` creates a local archive for another application's `npm install`. The [guide](GUIDE.md) includes native Faiss comparisons, benchmark settings and worked examples for filters, codebooks, snapshots and performance tuning.
+
+## Install from source
+
+From the repository root, install this checkout in a temporary project. The last command imports `IndexFlatL2` from the archive and prints its name.
+
+```sh
+npm install
+app=$(mktemp -d)
+npm pack --silent --pack-destination "$app"
+npm --prefix "$app" install "$app"/*.tgz
+(cd "$app" && node --input-type=module -e "import { IndexFlatL2 } from 'faiss-typescript'; console.log(IndexFlatL2.name)")
+```

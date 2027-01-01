@@ -2,6 +2,14 @@
   "name": "faiss-typescript",
   "version": "0.1.0",
   "description": "Exact and approximate vector search with HNSW, PQ, IVF-PQ and OPQ in TypeScript, for Node.js and browsers.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/faiss-typescript.git"
+  },
+  "homepage": "https://github.com/Lakehouse-Typescript/faiss-typescript#readme",
+  "bugs": {
+    "url": "https://github.com/Lakehouse-Typescript/faiss-typescript/issues"
+  },
   "type": "module",
   "license": "Apache-2.0",
   "keywords": [

@@ -7,7 +7,7 @@ export interface ArrowBatch {
   getChildAt(index: number): ArrowVector | null
 }
 
-interface ArrowVector {
+export interface ArrowVector {
   readonly length: number
   readonly children: readonly ArrowVector[]
   readonly buffers: readonly Uint8Array[]
