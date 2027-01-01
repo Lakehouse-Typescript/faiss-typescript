@@ -122,7 +122,7 @@ The `centroids` getter returns a copy in `[M, ksub, dsub]` order. Use `ProductQu
 
 For a searchable compressed index use `new IndexPQ(d, M, nbits, options)`. Read `codes`, `quantizer` and `rotationMatrix` for detached copies of the model data.
 
-For inner product and cosine, large terms with opposite signs can hide a small score when the block scores are added. PQ and IVF-PQ estimate the size of those terms from the query and the largest absolute codebook value in each coordinate. IVF-PQ also accounts for the coarse centroid. When the score is small relative to that estimate, search recomputes the dot product from the packed code before selecting candidates. This works without `storeVectors` and can cost more when many scores are near zero.
+For inner product and cosine, large terms with opposite signs can hide a small score when the block scores are added. PQ and IVF-PQ estimate the size of those terms from the query and the largest absolute codebook value in each coordinate. IVF-PQ also accounts for the coarse centroid. When the score is small relative to that estimate, search recomputes the dot product from the packed code before selecting candidates. This also works with `storeVectors` off and can cost more when many scores are near zero.
 
 ### Training
 
@@ -151,7 +151,7 @@ An inverted file partitions rows by a coarse centroid. For each assigned vector 
 - `nprobe` defaults to 1. Increase toward `nlist` to search more lists. A per-query override applies to the current batch. Probing every list still uses compressed scores.
 - `maxCodes` caps visited entries per query, including entries skipped by a filter. The default visits every entry of the selected lists.
 - `listSizes` gives counts by list. `listIds` gives the list assignment for each stored row. `coarseCentroids` uses the same coordinate system as the codebooks.
-- For repeated L2 searches call `precomputeTables()` after training. It caches `8 * nlist * M * 2 ** nbits` bytes in RAM to share the query dot products across lists. `precomputedTableBytes` reports the allocation. `clearPrecomputedTables()` releases it. When large terms nearly cancel, search recomputes the distance directly from the packed code before ranking. This works without `storeVectors`. Direct and cached scores can still differ slightly through rounding.
+- For repeated L2 searches call `precomputeTables()` after training. It caches `8 * nlist * M * 2 ** nbits` bytes in RAM to share the query dot products across lists. `precomputedTableBytes` reports the allocation. `clearPrecomputedTables()` releases it. When large terms nearly cancel, search recomputes the distance directly from the packed code before ranking. This also works with `storeVectors` off. Direct and cached scores can still differ slightly through rounding.
 - With `storeVectors: true`, pass `{ rerank: 100 }` to rescore up to 100 candidates. Set the shortlist length to at least `k`. Reranking computes exact scores within the shortlist.
 
 When the probed lists contain at most `rerank` rows or `maxCodes` is at most `rerank`, IVF-PQ scores the visited rows directly from the stored vectors. This decision is made per query, before filtering. The filter still runs once per visited ID in probe order. A smaller probe or code budget still limits which rows can be reranked.
@@ -206,7 +206,7 @@ python3 -m venv .venv
 PYTHON=.venv/bin/python npm run test:reference
 ```
 
-The harness compares exact labels and scores for all three metrics, measures HNSW recall against native exact search, and checks packed PQ bytes and decoded rows at all eight bit widths. It transfers learned codebooks to native Faiss, then compares IVF assignments, residual codes, scores and labels with and without OPQ. This isolates the encoding and search math from differences between training implementations. The local tests evaluate training through distortion, orthogonality and held-out recall.
+The harness compares exact labels and scores for all three metrics, measures HNSW recall against native exact search, and checks packed PQ bytes and decoded rows at all eight bit widths. It transfers learned codebooks to native Faiss, then compares IVF assignments, residual codes, scores and labels with OPQ turned on and off. This isolates the encoding and search math from differences between training implementations. The local tests evaluate training through distortion, orthogonality and held-out recall.
 
 ### Benchmark
 
