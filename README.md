@@ -1,4 +1,4 @@
-# FAISS TypeScript
+# FAISS TypeScript - Vector search with HNSW and product quantization
 
 Search dense vectors in Node.js and browsers. This independent TypeScript library provides exact nearest neighbors, HNSW, product quantization, residual IVF-PQ and learned OPQ rotations. It ships as ESM with TypeScript declarations and zero runtime dependencies.
 

@@ -3,20 +3,10 @@ import { check, type Reader, type Writer } from './binary.js'
 import { searchFlat } from './flat.js'
 import { Heap } from './heap.js'
 import { kmeans, sample, trainingOptions, type TrainingOptions } from './kmeans.js'
-import {
-  clampCosine,
-  cost,
-  finite,
-  grow,
-  integer,
-  matrix,
-  nearest,
-  Random,
-  type Metric,
-  type Vectors,
-} from './math.js'
+import { clampCosine, cost, grow, integer, matrix, Random, type Metric, type Vectors } from './math.js'
 import { OPQMatrix, rotate } from './opq.js'
 import { PQTable, ProductQuantizer } from './pq.js'
+import { residuals } from './residuals.js'
 
 export interface PQOptions extends TrainingOptions {
   metric?: Metric
@@ -37,20 +27,6 @@ class PostingList {
     this.rows = grow(this.rows, this.size + 1)
     this.rows[this.size++] = row
   }
-}
-
-/** Assign each row to a coarse centroid and subtract it before PQ coding. */
-function residuals(x: Float32Array, centers: Float32Array, d: number, ip: boolean) {
-  const n = x.length / d
-  const assignments = new Uint32Array(n)
-  const residual = new Float32Array(x.length)
-  for (let i = 0; i < n; i++) {
-    const list = nearest(x, i * d, centers, 0, d, centers.length / d, ip)
-    assignments[i] = list
-    for (let j = 0; j < d; j++) residual[i * d + j] = x[i * d + j] - centers[list * d + j]
-  }
-  finite(residual)
-  return { residual, assignments }
 }
 
 abstract class CompressedIndex extends Index {
