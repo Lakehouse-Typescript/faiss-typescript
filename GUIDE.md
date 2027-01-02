@@ -82,7 +82,7 @@ adding any labels.
 
 The default `nulls: 'error'` requires every embedding. Use `'skip'` to keep
 only rows with an embedding. Every present vector needs exactly `index.d`
-finite coordinates. For mixed text and vector search, [Lakesearch](https://github.com/Lakehouse-Typescript/lakesearch-typescript/blob/main/GUIDE.md#search-a-lance-snapshot)
+finite coordinates. For mixed text and vector search, [LakeFlow search](https://github.com/Lakehouse-Typescript/lakeflow-typescript/blob/main/docs/search.md)
 can also fetch the original documents in final rank order.
 
 ## HNSW

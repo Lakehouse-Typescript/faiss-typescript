@@ -66,7 +66,7 @@ Reranking uses the original float32 search vectors to rescore a shortlist. For c
 
 ## Combine text and vector matches
 
-Keep the same document IDs in both indexes. The [Lakesearch example](https://github.com/Lakehouse-Typescript/lakesearch-typescript) merges a cosine ranking with [Lucene](https://github.com/Lakehouse-Typescript/lucene-typescript) text hits and shows the contribution from each list.
+Keep the same document IDs in both indexes. The [LakeFlow search example](https://github.com/Lakehouse-Typescript/lakeflow-typescript/blob/main/docs/search.md) merges a cosine ranking with [Lucene](https://github.com/Lakehouse-Typescript/lucene-typescript) text hits and shows the contribution from each list.
 
 ## Verify and benchmark
 
